@@ -1083,6 +1083,120 @@ input[type="range"]::-moz-range-thumb {
   color: var(--text-0);
 }
 
+/* Profile Avatar & Shelfbox-Style Cloud Sync Popover */
+.auth-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--r-pill);
+  background: var(--deck-a-soft);
+  border: 1px solid var(--accent);
+  color: var(--text-0);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  flex: 0 0 auto;
+}
+
+.auth-avatar-lg {
+  width: 40px;
+  height: 40px;
+  font-size: var(--fs-md);
+}
+
+.profile-popover[popover] {
+  inset: unset;
+  position: fixed;
+  top: calc(var(--header-h) + 8px + env(safe-area-inset-top));
+  right: max(12px, env(safe-area-inset-right));
+  width: min(440px, calc(100vw - 24px));
+  max-height: min(78dvh, 680px);
+  overflow-y: auto;
+  padding: 14px;
+  background: var(--surface-highest);
+  border: 1px solid var(--border-modal);
+  border-radius: var(--r-md);
+  color: var(--text-0);
+  box-shadow: var(--shadow-elevated);
+  z-index: 62;
+}
+
+.profile-popover[popover]:popover-open {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.profile-popover::backdrop {
+  background: rgba(6, 14, 32, 0.45);
+}
+
+.profile-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.profile-section {
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.profile-form-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.profile-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.profile-stat-item {
+  padding: 8px 10px;
+  background: var(--surface-lowest);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.profile-crates-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.profile-crate-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--surface-lowest);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-sm);
+}
+
+.profile-footer {
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 /* Toast Region & Drag-Drop Overlay */
 .toast-region {
   position: fixed;

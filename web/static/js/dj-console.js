@@ -1397,6 +1397,7 @@ function buildProOrPartyView(shellEl, density) {
     waveTimeB,
     phaseFill,
     camelotMatchBadge,
+    zoomBtns,
     waveCtrlA,
     overCtrlA,
     waveCtrlB,
@@ -1716,6 +1717,15 @@ function updateFromStore() {
 
   updateDeckView(consoleRefs.deckA, 'A', st.decks.A, engA);
   updateDeckView(consoleRefs.deckB, 'B', st.decks.B, engB);
+
+  const zoomSec = st.waveZoomSec || 8;
+  consoleRefs.waveCtrlA.setWindowSec(zoomSec);
+  consoleRefs.waveCtrlB.setWindowSec(zoomSec);
+  if (Array.isArray(consoleRefs.zoomBtns)) {
+    for (const b of consoleRefs.zoomBtns) {
+      b.className = Number(b.dataset.zoomSec) === zoomSec ? 'chip active' : 'chip';
+    }
+  }
 
   consoleRefs.waveCtrlA.setPlaying(engA.playing);
   consoleRefs.overCtrlA.setPlaying(engA.playing);

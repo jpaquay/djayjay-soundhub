@@ -39,9 +39,11 @@ var (
 
 // IAPConfig configures Google Cloud Identity-Aware Proxy JWT verification.
 type IAPConfig struct {
-	Audience  string
-	JWKsURL   string
-	Allowlist emailAllowlist
+	Audience        string
+	JWKsURL         string
+	Allowlist       emailAllowlist
+	AdminAllowlist  emailAllowlist
+	AllowPublicDemo bool
 }
 
 type jwkRefreshCall struct {
@@ -177,7 +179,7 @@ func (v *IAPVerifier) VerifyToken(ctx context.Context, token string, now time.Ti
 	}
 
 	email := strings.ToLower(strings.TrimSpace(claims.Email))
-	if !v.cfg.Allowlist.allowed(email) {
+	if !v.isEmailAllowed(email) {
 		return nil, ErrIAPUnauthorized
 	}
 
@@ -190,8 +192,25 @@ func (v *IAPVerifier) VerifyToken(ctx context.Context, token string, now time.Ti
 		Email:      email,
 		Name:       email,
 		AuthMethod: "iap",
-		IsAdmin:    true,
+		IsAdmin:    v.isAdminEmail(email),
 	}, nil
+}
+
+func (v *IAPVerifier) isEmailAllowed(email string) bool {
+	if !v.cfg.Allowlist.empty() {
+		return v.cfg.Allowlist.allowed(email) || v.cfg.AdminAllowlist.allowed(email)
+	}
+	return v.cfg.AllowPublicDemo && strings.TrimSpace(email) != ""
+}
+
+func (v *IAPVerifier) isAdminEmail(email string) bool {
+	if !v.cfg.AdminAllowlist.empty() {
+		return v.cfg.AdminAllowlist.allowed(email)
+	}
+	if v.cfg.AllowPublicDemo {
+		return false
+	}
+	return true
 }
 
 func (v *IAPVerifier) matchesAudience(got string) bool {

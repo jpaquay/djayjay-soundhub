@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -821,5 +822,311 @@ func TestRequirePlaybackMutationLANBoundary(t *testing.T) {
 	})).ServeHTTP(recCloud, reqLAN)
 	if recCloud.Code != http.StatusUnauthorized {
 		t.Fatalf("cloud mode LAN playback = %d, want 401", recCloud.Code)
+	}
+}
+
+func TestHybridIAPOAuthMode(t *testing.T) {
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const kid = "hybrid-iap-key"
+	xB := priv.PublicKey.X.Bytes()
+	yB := priv.PublicKey.Y.Bytes()
+	pad32 := func(b []byte) string {
+		buf := make([]byte, 32)
+		copy(buf[32-len(b):], b)
+		return base64.RawURLEncoding.EncodeToString(buf)
+	}
+
+	jwkSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"keys": []map[string]any{{
+				"kid": kid,
+				"kty": "EC",
+				"crv": "P-256",
+				"x":   pad32(xB),
+				"y":   pad32(yB),
+			}},
+		})
+	}))
+	defer jwkSrv.Close()
+
+	signIAP := func(claims map[string]any) string {
+		hdrB, _ := json.Marshal(map[string]string{"alg": "ES256", "kid": kid})
+		payB, _ := json.Marshal(claims)
+		signingInput := base64.RawURLEncoding.EncodeToString(hdrB) + "." + base64.RawURLEncoding.EncodeToString(payB)
+		digest := sha256.Sum256([]byte(signingInput))
+		rInt, sInt, signErr := ecdsa.Sign(rand.Reader, priv, digest[:])
+		if signErr != nil {
+			t.Fatal(signErr)
+		}
+		sig := make([]byte, 64)
+		rInt.FillBytes(sig[:32])
+		sInt.FillBytes(sig[32:])
+		return signingInput + "." + base64.RawURLEncoding.EncodeToString(sig)
+	}
+
+	var (
+		mu          sync.Mutex
+		nextEmail   = "dj@example.org"
+		issuedCodes = make(map[string]string)
+		revokedAt   = make(map[string]int64)
+		revokedLogs []string
+	)
+	idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/token":
+			_ = r.ParseForm()
+			code := r.Form.Get("code")
+			verifier := r.Form.Get("code_verifier")
+			mu.Lock()
+			challenge := issuedCodes[code]
+			mu.Unlock()
+			sum := sha256.Sum256([]byte(verifier))
+			if challenge == "" || base64.RawURLEncoding.EncodeToString(sum[:]) != challenge {
+				http.Error(w, "pkce mismatch", http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token": "hybrid-tok-" + code,
+				"expires_in":   3600,
+				"token_type":   "Bearer",
+			})
+		case "/userinfo":
+			mu.Lock()
+			email := nextEmail
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"sub":            "1234567890123",
+				"email":          email,
+				"email_verified": true,
+				"name":           "Hybrid DJ",
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer idp.Close()
+
+	const audience = "/projects/999/locations/europe-west1/services/djay-public"
+	a, err := NewAuthenticator(&config.Config{
+		Mode:               "cloud",
+		ListenAddr:         ":8080",
+		AuthMode:           "iap-oauth",
+		AllowPublicDemo:    true,
+		SessionSecret:      "hybrid-master-secret-32-bytes-ok",
+		GoogleClientID:     "hybrid-client-id",
+		GoogleClientSecret: "hybrid-client-secret",
+		GoogleAuthURL:      idp.URL + "/auth",
+		GoogleTokenURL:     idp.URL + "/token",
+		GoogleUserInfoURL:  idp.URL + "/userinfo",
+		IAPAudience:        audience,
+		IAPJWKsURL:         jwkSrv.URL,
+		AllowedDomains:     []string{"example.org"},
+		AdminEmails:        []string{"boss@example.org"},
+		DisableFFmpeg:      true,
+	})
+	if err != nil {
+		t.Fatalf("NewAuthenticator(iap-oauth) = %v", err)
+	}
+
+	a.SetRevocationHooks(
+		func(_ context.Context, p *Principal, iatNano int64) bool {
+			mu.Lock()
+			defer mu.Unlock()
+			cut, ok := revokedAt[p.Subject]
+			return ok && iatNano <= cut
+		},
+		func(_ context.Context, p *Principal, tsNano int64) {
+			mu.Lock()
+			defer mu.Unlock()
+			revokedAt[p.Subject] = tsNano
+			revokedLogs = append(revokedLogs, p.Subject)
+		},
+	)
+
+	mux := http.NewServeMux()
+	a.RegisterRoutes(mux)
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.Handle("GET /read", a.RequireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p, _ := PrincipalFromContext(r.Context())
+		writeJSON(w, http.StatusOK, p)
+	})))
+	mux.Handle("POST /user-profile", a.RequireUserMutation(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p, _ := PrincipalFromContext(r.Context())
+		writeJSON(w, http.StatusOK, p)
+	})))
+	mux.Handle("POST /admin-scan", a.RequireMutation(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})))
+
+	appSrv := httptest.NewServer(mux)
+	defer appSrv.Close()
+
+	// 1. Unauthenticated read receives demo principal; user mutation -> 401.
+	resAnonRead, err := http.Get(appSrv.URL + "/read")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var anonP Principal
+	_ = json.NewDecoder(resAnonRead.Body).Decode(&anonP)
+	resAnonRead.Body.Close()
+	if resAnonRead.StatusCode != http.StatusOK || anonP.AuthMethod != "demo" || anonP.IsAdmin {
+		t.Fatalf("unexpected anon read: status=%d principal=%+v", resAnonRead.StatusCode, anonP)
+	}
+	resAnonMut, _ := http.Post(appSrv.URL+"/user-profile", "application/json", nil)
+	resAnonMut.Body.Close()
+	if resAnonMut.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("anon RequireUserMutation = %d, want 401", resAnonMut.StatusCode)
+	}
+
+	// /auth/me advertises both oauth_configured and iap_configured in iap-oauth mode.
+	resMeAnon, _ := http.Get(appSrv.URL + "/auth/me")
+	var meAnon struct {
+		Mode            string `json:"mode"`
+		OAuthConfigured bool   `json:"oauth_configured"`
+		IAPConfigured   bool   `json:"iap_configured"`
+		AllowPublicDemo bool   `json:"allow_public_demo"`
+	}
+	_ = json.NewDecoder(resMeAnon.Body).Decode(&meAnon)
+	resMeAnon.Body.Close()
+	if meAnon.Mode != "iap-oauth" || !meAnon.OAuthConfigured || !meAnon.IAPConfigured || !meAnon.AllowPublicDemo {
+		t.Fatalf("unexpected iap-oauth /auth/me: %+v", meAnon)
+	}
+
+	// 2. Valid IAP JWT: non-admin vs admin AdminAllowlist check.
+	now := time.Now().UTC().Unix()
+	nonAdminJWT := signIAP(map[string]any{
+		"iss": "https://cloud.google.com/iap", "aud": audience,
+		"sub": "accounts.google.com:1234567890123", "email": "dj@example.org",
+		"iat": now - 10, "exp": now + 300,
+	})
+	reqIAPUser, _ := http.NewRequest(http.MethodPost, appSrv.URL+"/user-profile", nil)
+	reqIAPUser.Header.Set(IAPAssertionHeader, nonAdminJWT)
+	resIAPUser, err := http.DefaultClient.Do(reqIAPUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var iapUserP Principal
+	_ = json.NewDecoder(resIAPUser.Body).Decode(&iapUserP)
+	resIAPUser.Body.Close()
+	if resIAPUser.StatusCode != http.StatusOK || iapUserP.AuthMethod != "iap" || iapUserP.IsAdmin {
+		t.Fatalf("unexpected non-admin IAP user: status=%d p=%+v", resIAPUser.StatusCode, iapUserP)
+	}
+
+	reqIAPAdminDeny, _ := http.NewRequest(http.MethodPost, appSrv.URL+"/admin-scan", nil)
+	reqIAPAdminDeny.Header.Set(IAPAssertionHeader, nonAdminJWT)
+	resIAPAdminDeny, _ := http.DefaultClient.Do(reqIAPAdminDeny)
+	resIAPAdminDeny.Body.Close()
+	if resIAPAdminDeny.StatusCode != http.StatusForbidden {
+		t.Fatalf("non-admin IAP admin scan = %d, want 403", resIAPAdminDeny.StatusCode)
+	}
+
+	adminJWT := signIAP(map[string]any{
+		"iss": "https://cloud.google.com/iap", "aud": audience,
+		"sub": "accounts.google.com:99999", "email": "boss@example.org",
+		"iat": now - 10, "exp": now + 300,
+	})
+	reqIAPAdminOK, _ := http.NewRequest(http.MethodPost, appSrv.URL+"/admin-scan", nil)
+	reqIAPAdminOK.Header.Set(IAPAssertionHeader, adminJWT)
+	resIAPAdminOK, _ := http.DefaultClient.Do(reqIAPAdminOK)
+	resIAPAdminOK.Body.Close()
+	if resIAPAdminOK.StatusCode != http.StatusOK {
+		t.Fatalf("admin IAP admin scan = %d, want 200", resIAPAdminOK.StatusCode)
+	}
+
+	// 3. Unauthorized IAP JWT must fail closed (403) even when AllowPublicDemo=true!
+	deniedJWT := signIAP(map[string]any{
+		"iss": "https://cloud.google.com/iap", "aud": audience,
+		"sub": "accounts.google.com:777", "email": "intruder@untrusted.invalid",
+		"iat": now - 10, "exp": now + 300,
+	})
+	reqIAPForbidden, _ := http.NewRequest(http.MethodGet, appSrv.URL+"/read", nil)
+	reqIAPForbidden.Header.Set(IAPAssertionHeader, deniedJWT)
+	resIAPForbidden, _ := http.DefaultClient.Do(reqIAPForbidden)
+	resIAPForbidden.Body.Close()
+	if resIAPForbidden.StatusCode != http.StatusForbidden {
+		t.Fatalf("unauthorized IAP JWT with AllowPublicDemo = %d, want 403", resIAPForbidden.StatusCode)
+	}
+
+	// 4. OAuth PKCE flow issues 7-day cookie.
+	jar, _ := cookiejar.New(nil)
+	cl := &http.Client{
+		Jar: jar,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resLogin, err := cl.Get(appSrv.URL + "/auth/login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resLogin.Body.Close()
+	loc, _ := url.Parse(resLogin.Header.Get("Location"))
+	mu.Lock()
+	issuedCodes["hybrid-code"] = loc.Query().Get("code_challenge")
+	nextEmail = "dj@example.org"
+	mu.Unlock()
+
+	resCB, err := cl.Get(appSrv.URL + "/auth/callback?code=hybrid-code&state=" + url.QueryEscape(loc.Query().Get("state")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resCB.Body.Close()
+	if resCB.StatusCode != http.StatusFound {
+		t.Fatalf("OAuth callback = %d, want 302", resCB.StatusCode)
+	}
+
+	var sessionCookie *http.Cookie
+	for _, c := range resCB.Cookies() {
+		if c.Name == SessionCookieName {
+			sessionCookie = c
+			break
+		}
+	}
+	if sessionCookie == nil || sessionCookie.MaxAge < int((6*24*time.Hour).Seconds()) {
+		t.Fatalf("expected 7-day session cookie, got %+v", sessionCookie)
+	}
+
+	// Authenticated mutation via OAuth cookie works.
+	resUserOK, err := cl.Post(appSrv.URL+"/user-profile", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resUserOK.Body.Close()
+	if resUserOK.StatusCode != http.StatusOK {
+		t.Fatalf("OAuth cookie mutation = %d, want 200", resUserOK.StatusCode)
+	}
+
+	// 5. POST /auth/logout triggers revocation hook and immediately invalidates old cookie replay!
+	resOut, err := cl.Post(appSrv.URL+"/auth/logout", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resOut.Body.Close()
+	if resOut.StatusCode != http.StatusOK {
+		t.Fatalf("logout = %d, want 200", resOut.StatusCode)
+	}
+
+	mu.Lock()
+	gotLogs := append([]string(nil), revokedLogs...)
+	mu.Unlock()
+	if len(gotLogs) != 1 || gotLogs[0] != "1234567890123" {
+		t.Fatalf("expected logout hook for sub 1234567890123, got %v", gotLogs)
+	}
+
+	// Replay captured old session cookie -> must fail closed with 401!
+	reqReplay, _ := http.NewRequest(http.MethodPost, appSrv.URL+"/user-profile", nil)
+	reqReplay.AddCookie(sessionCookie)
+	resReplay, err := http.DefaultClient.Do(reqReplay)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resReplay.Body.Close()
+	if resReplay.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("replayed revoked session cookie = %d, want 401", resReplay.StatusCode)
 	}
 }

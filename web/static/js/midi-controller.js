@@ -57,6 +57,8 @@ export async function initMidi(engine, handlers = {}) {
     startLearn() {},
     cancelLearn() {},
     clearLearned() {},
+    getLearnedMap() { return {}; },
+    setLearnedMap() {},
     sendLed() {},
     disconnect() {},
   };
@@ -300,6 +302,14 @@ export async function initMidi(engine, handlers = {}) {
     },
     clearLearned() {
       learnedMap = {};
+      saveLearnedMap(learnedMap);
+    },
+    getLearnedMap() {
+      return { ...learnedMap };
+    },
+    setLearnedMap(nextMap) {
+      if (!nextMap || typeof nextMap !== 'object') return;
+      learnedMap = { ...learnedMap, ...nextMap };
       saveLearnedMap(learnedMap);
     },
     sendLed,

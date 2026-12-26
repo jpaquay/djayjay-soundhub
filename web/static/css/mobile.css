@@ -16,7 +16,8 @@
   .brand-suffix,
   .kbd-hint,
   .theme-btn-label,
-  .btn-header .btn-label {
+  .btn-header .btn-label,
+  .auth-demo-badge {
     display: none;
   }
 

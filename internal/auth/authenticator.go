@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -12,6 +13,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jpaquay/djayjay-soundhub/internal/config"
@@ -19,6 +21,12 @@ import (
 )
 
 const tokenSessionTTL = 24 * time.Hour
+
+// RevocationChecker checks whether a session cookie issued at issuedAtNano for p has been revoked.
+type RevocationChecker func(ctx context.Context, p *Principal, issuedAtNano int64) bool
+
+// LogoutHook records session revocation or cleanup on logout.
+type LogoutHook func(ctx context.Context, p *Principal, revokedAtNano int64)
 
 // Authenticator verifies incoming requests, protects read/mutation routes, and registers /auth/* endpoints.
 type Authenticator interface {
@@ -30,6 +38,7 @@ type Authenticator interface {
 	RequirePlaybackMutation(next http.Handler) http.Handler
 	RequireMutation(next http.Handler) http.Handler
 	RegisterRoutes(mux *http.ServeMux)
+	SetRevocationHooks(isRevoked RevocationChecker, onLogout LogoutHook)
 }
 
 type authenticator struct {
@@ -44,6 +53,10 @@ type authenticator struct {
 	oauth          *GoogleOAuth
 	iap            *IAPVerifier
 	now            func() time.Time
+
+	hookMu        sync.RWMutex
+	isRevokedHook RevocationChecker
+	onLogoutHook  LogoutHook
 }
 
 // NewAuthenticator builds the configured Authenticator from cfg.
@@ -102,6 +115,8 @@ func NewAuthenticator(cfg *config.Config) (Authenticator, error) {
 			AdminAllowlist:  adminAl,
 			AllowPublicDemo: cfg.AllowPublicDemo,
 			TrustedProxies:  trustedProxies,
+			IsSessionRevoked: a.checkSessionRevoked,
+			OnLogout:         a.invokeLogoutHook,
 		})
 		if err != nil {
 			return nil, err
@@ -109,10 +124,44 @@ func NewAuthenticator(cfg *config.Config) (Authenticator, error) {
 		a.oauth = oauth
 	case "iap":
 		a.iap = NewIAPVerifier(IAPConfig{
-			Audience:  cfg.IAPAudience,
-			JWKsURL:   cfg.IAPJWKsURL,
-			Allowlist: al,
+			Audience:        cfg.IAPAudience,
+			JWKsURL:         cfg.IAPJWKsURL,
+			Allowlist:       al,
+			AdminAllowlist:  adminAl,
+			AllowPublicDemo: cfg.AllowPublicDemo,
 		})
+	case "iap-oauth":
+		oauth, err := NewGoogleOAuth(GoogleOAuthConfig{
+			ClientID:        cfg.GoogleClientID,
+			ClientSecret:    cfg.GoogleClientSecret,
+			RedirectURL:     cfg.GoogleRedirectURL,
+			PublicBaseURL:   cfg.PublicBaseURL,
+			BasePath:        cfg.BasePath,
+			AuthURL:         cfg.GoogleAuthURL,
+			TokenURL:        cfg.GoogleTokenURL,
+			UserInfoURL:     cfg.GoogleUserInfoURL,
+			RevokeURL:       cfg.GoogleRevokeURL,
+			MasterSecret:    masterSecret,
+			Allowlist:       al,
+			AdminAllowlist:  adminAl,
+			AllowPublicDemo: cfg.AllowPublicDemo,
+			TrustedProxies:  trustedProxies,
+			IsSessionRevoked: a.checkSessionRevoked,
+			OnLogout:         a.invokeLogoutHook,
+		})
+		if err != nil {
+			return nil, err
+		}
+		a.oauth = oauth
+		if strings.TrimSpace(cfg.IAPAudience) != "" {
+			a.iap = NewIAPVerifier(IAPConfig{
+				Audience:        cfg.IAPAudience,
+				JWKsURL:         cfg.IAPJWKsURL,
+				Allowlist:       al,
+				AdminAllowlist:  adminAl,
+				AllowPublicDemo: cfg.AllowPublicDemo,
+			})
+		}
 	case "tailscale":
 		// Uses Tailscale-User-Login from trusted proxies + allowlist.
 	default:
@@ -120,6 +169,33 @@ func NewAuthenticator(cfg *config.Config) (Authenticator, error) {
 	}
 
 	return a, nil
+}
+
+// SetRevocationHooks attaches optional session revocation callbacks (e.g., backed by ProfileStore).
+func (a *authenticator) SetRevocationHooks(isRevoked RevocationChecker, onLogout LogoutHook) {
+	a.hookMu.Lock()
+	a.isRevokedHook = isRevoked
+	a.onLogoutHook = onLogout
+	a.hookMu.Unlock()
+}
+
+func (a *authenticator) checkSessionRevoked(ctx context.Context, p *Principal, issuedAtNano int64) bool {
+	a.hookMu.RLock()
+	fn := a.isRevokedHook
+	a.hookMu.RUnlock()
+	if fn == nil || p == nil {
+		return false
+	}
+	return fn(ctx, p, issuedAtNano)
+}
+
+func (a *authenticator) invokeLogoutHook(ctx context.Context, p *Principal, revokedAtNano int64) {
+	a.hookMu.RLock()
+	fn := a.onLogoutHook
+	a.hookMu.RUnlock()
+	if fn != nil && p != nil {
+		fn(ctx, p, revokedAtNano)
+	}
 }
 
 func (a *authenticator) Mode() string {
@@ -132,7 +208,7 @@ func (a *authenticator) Configured() bool {
 		return config.IsLoopbackListenAddr(a.cfg.ListenAddr) || a.cfg.AllowPublicDemo
 	case "token":
 		return len(strings.TrimSpace(a.cfg.AuthToken)) >= 16
-	case "google-oauth":
+	case "google-oauth", "iap-oauth":
 		return a.oauth != nil && a.oauth.Configured()
 	case "iap":
 		return a.iap != nil && a.iap.Configured()
@@ -144,6 +220,11 @@ func (a *authenticator) Configured() bool {
 }
 
 func (a *authenticator) Authenticate(r *http.Request) (*Principal, bool) {
+	p, ok, _ := a.authenticateWithDenied(r)
+	return p, ok
+}
+
+func (a *authenticator) authenticateWithDenied(r *http.Request) (*Principal, bool, bool) {
 	switch a.mode {
 	case "none":
 		if a.cfg.AllowPublicDemo {
@@ -152,7 +233,7 @@ func (a *authenticator) Authenticate(r *http.Request) (*Principal, bool) {
 				Name:       "Public Demo",
 				AuthMethod: "demo",
 				IsAdmin:    false,
-			}, true
+			}, true, false
 		}
 		if config.IsLoopbackListenAddr(a.cfg.ListenAddr) && a.cfg.Mode != "cloud" {
 			return &Principal{
@@ -160,46 +241,68 @@ func (a *authenticator) Authenticate(r *http.Request) (*Principal, bool) {
 				Name:       "Local Booth",
 				AuthMethod: "none",
 				IsAdmin:    true,
-			}, true
+			}, true, false
 		}
-		return nil, false
+		return nil, false, false
 
 	case "token":
-		return a.authenticateToken(r)
+		p, ok := a.authenticateToken(r)
+		return p, ok, false
 
 	case "google-oauth":
 		if a.oauth == nil {
-			return nil, false
+			return nil, false, false
 		}
-		return a.oauth.Authenticate(r)
+		p, ok := a.oauth.Authenticate(r)
+		return p, ok, false
 
 	case "iap":
 		if a.iap == nil {
-			return nil, false
+			return nil, false, false
 		}
 		p, err := a.iap.VerifyRequest(r.Context(), r)
 		if err != nil {
-			return nil, false
+			return nil, false, errors.Is(err, ErrIAPUnauthorized)
 		}
-		return p, true
+		return p, true, false
+
+	case "iap-oauth":
+		if a.iap != nil && a.iap.Configured() && strings.TrimSpace(r.Header.Get(IAPAssertionHeader)) != "" {
+			p, err := a.iap.VerifyRequest(r.Context(), r)
+			if err == nil {
+				return p, true, false
+			}
+			return nil, false, errors.Is(err, ErrIAPUnauthorized)
+		}
+		if a.oauth == nil {
+			return nil, false, false
+		}
+		p, ok := a.oauth.Authenticate(r)
+		return p, ok, false
 
 	case "tailscale":
-		p, _ := a.authenticateTailscale(r)
+		p, denied := a.authenticateTailscale(r)
 		if p == nil {
-			return nil, false
+			return nil, false, denied
 		}
-		return p, true
+		return p, true, false
 
 	default:
-		return nil, false
+		return nil, false, false
 	}
 }
 
 // RequireAuth protects read endpoints. In AllowPublicDemo mode, unauthenticated reads
 // receive a read-only demo Principal so the demo crate and catalog stay browsable.
+// Explicit allowlist denials (IAP or Tailscale) still fail closed with 403.
 func (a *authenticator) RequireAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if p, ok := a.Authenticate(r); ok {
+		p, ok, denied := a.authenticateWithDenied(r)
+		if denied {
+			security.WriteJSONError(w, http.StatusForbidden, "forbidden")
+			return
+		}
+		if ok {
 			next.ServeHTTP(w, r.WithContext(ContextWithPrincipal(r.Context(), p)))
 			return
 		}
@@ -213,25 +316,13 @@ func (a *authenticator) RequireAuth(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r.WithContext(ContextWithPrincipal(r.Context(), demo)))
 			return
 		}
-		if a.mode == "iap" {
-			if _, err := a.iap.VerifyRequest(r.Context(), r); errors.Is(err, ErrIAPUnauthorized) {
-				security.WriteJSONError(w, http.StatusForbidden, "forbidden")
-				return
-			}
-		}
-		if a.mode == "tailscale" {
-			if _, denied := a.authenticateTailscale(r); denied {
-				security.WriteJSONError(w, http.StatusForbidden, "forbidden")
-				return
-			}
-		}
 		security.WriteJSONError(w, http.StatusUnauthorized, "authentication required")
 	})
 }
 
-// RequireUserMutation protects user-scoped mutations (crates, analysis, peaks).
+// RequireUserMutation protects user-scoped mutations (crates, analysis, peaks, profile).
 // Allows any authenticated non-demo user (or auth_mode=none on loopback when !AllowPublicDemo);
-// rejects anonymous/demo visitors with 401 (or 403 in auth_mode=none).
+// rejects anonymous/demo visitors with 401 (or 403 in auth_mode=none / explicit allowlist denial).
 func (a *authenticator) RequireUserMutation(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if a.mode == "none" {
@@ -253,20 +344,12 @@ func (a *authenticator) RequireUserMutation(next http.Handler) http.Handler {
 			return
 		}
 
-		p, ok := a.Authenticate(r)
+		p, ok, denied := a.authenticateWithDenied(r)
+		if denied {
+			security.WriteJSONError(w, http.StatusForbidden, "forbidden")
+			return
+		}
 		if !ok || p == nil || p.AuthMethod == "demo" || strings.TrimSpace(p.Subject) == "" {
-			if a.mode == "iap" {
-				if _, err := a.iap.VerifyRequest(r.Context(), r); errors.Is(err, ErrIAPUnauthorized) {
-					security.WriteJSONError(w, http.StatusForbidden, "forbidden")
-					return
-				}
-			}
-			if a.mode == "tailscale" {
-				if _, denied := a.authenticateTailscale(r); denied {
-					security.WriteJSONError(w, http.StatusForbidden, "forbidden")
-					return
-				}
-			}
 			security.WriteJSONError(w, http.StatusUnauthorized, "authentication required for mutation")
 			return
 		}
@@ -282,7 +365,11 @@ func (a *authenticator) RequireUserMutation(next http.Handler) http.Handler {
 // fails closed (401/403) for public IPs, explicitly denied identities, or cloud mode.
 func (a *authenticator) RequirePlaybackMutation(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		p, ok := a.Authenticate(r)
+		p, ok, denied := a.authenticateWithDenied(r)
+		if denied {
+			security.WriteJSONError(w, http.StatusForbidden, "forbidden")
+			return
+		}
 		if ok && p != nil && p.AuthMethod != "demo" && strings.TrimSpace(p.Subject) != "" {
 			if p.IsAdmin || a.allowLANPlayback(r) {
 				next.ServeHTTP(w, r.WithContext(ContextWithPrincipal(r.Context(), p)))
@@ -290,20 +377,6 @@ func (a *authenticator) RequirePlaybackMutation(next http.Handler) http.Handler 
 			}
 			security.WriteJSONError(w, http.StatusForbidden, "admin privileges required")
 			return
-		}
-
-		// Respect explicit allowlist denials from IAP or Tailscale even on LAN.
-		if a.mode == "iap" {
-			if _, err := a.iap.VerifyRequest(r.Context(), r); errors.Is(err, ErrIAPUnauthorized) {
-				security.WriteJSONError(w, http.StatusForbidden, "forbidden")
-				return
-			}
-		}
-		if a.mode == "tailscale" {
-			if _, denied := a.authenticateTailscale(r); denied {
-				security.WriteJSONError(w, http.StatusForbidden, "forbidden")
-				return
-			}
 		}
 
 		if a.allowLANPlayback(r) {
@@ -357,20 +430,12 @@ func (a *authenticator) RequireMutation(next http.Handler) http.Handler {
 			return
 		}
 
-		p, ok := a.Authenticate(r)
+		p, ok, denied := a.authenticateWithDenied(r)
+		if denied {
+			security.WriteJSONError(w, http.StatusForbidden, "forbidden")
+			return
+		}
 		if !ok || p == nil || p.AuthMethod == "demo" {
-			if a.mode == "iap" {
-				if _, err := a.iap.VerifyRequest(r.Context(), r); errors.Is(err, ErrIAPUnauthorized) {
-					security.WriteJSONError(w, http.StatusForbidden, "forbidden")
-					return
-				}
-			}
-			if a.mode == "tailscale" {
-				if _, denied := a.authenticateTailscale(r); denied {
-					security.WriteJSONError(w, http.StatusForbidden, "forbidden")
-					return
-				}
-			}
 			security.WriteJSONError(w, http.StatusUnauthorized, "authentication required for mutation")
 			return
 		}
@@ -430,11 +495,14 @@ func (a *authenticator) handleMe(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	isAdmin := authenticated && p != nil && p.IsAdmin
+	oauthConfigured := (a.mode == "google-oauth" || a.mode == "iap-oauth") && a.oauth != nil && a.oauth.Configured()
+	iapConfigured := (a.mode == "iap" || a.mode == "iap-oauth") && a.iap != nil && a.iap.Configured()
 	resp := map[string]any{
 		"authenticated":      authenticated,
 		"mode":               a.mode,
 		"configured":         a.Configured(),
-		"oauth_configured":   a.mode == "google-oauth" && a.Configured(),
+		"oauth_configured":   oauthConfigured,
+		"iap_configured":     iapConfigured,
 		"is_admin":           isAdmin,
 		"allow_public_demo":  a.cfg.AllowPublicDemo,
 		"allow_lan_playback": a.cfg.AllowLANPlayback && a.cfg.Mode != "cloud",
@@ -451,6 +519,12 @@ func (a *authenticator) handleMe(w http.ResponseWriter, r *http.Request) {
 func (a *authenticator) handleLogin(w http.ResponseWriter, r *http.Request) {
 	switch a.mode {
 	case "google-oauth":
+		a.oauth.HandleLogin(w, r)
+	case "iap-oauth":
+		if p, ok := a.Authenticate(r); ok && p != nil && p.AuthMethod == "iap" {
+			http.Redirect(w, r, sanitizeReturnTo(r.URL.Query().Get("return_to"), a.cfg.BasePath), http.StatusFound)
+			return
+		}
 		a.oauth.HandleLogin(w, r)
 	case "none", "iap", "tailscale":
 		http.Redirect(w, r, sanitizeReturnTo(r.URL.Query().Get("return_to"), a.cfg.BasePath), http.StatusFound)
@@ -503,15 +577,15 @@ func (a *authenticator) handleTokenLogin(w http.ResponseWriter, r *http.Request)
 }
 
 func (a *authenticator) handleCallback(w http.ResponseWriter, r *http.Request) {
-	if a.mode == "google-oauth" && a.oauth != nil {
+	if (a.mode == "google-oauth" || a.mode == "iap-oauth") && a.oauth != nil {
 		a.oauth.HandleCallback(w, r)
 		return
 	}
-	security.WriteJSONError(w, http.StatusBadRequest, "oauth callback is only available in google-oauth mode")
+	security.WriteJSONError(w, http.StatusBadRequest, "oauth callback is only available in google-oauth or iap-oauth mode")
 }
 
 func (a *authenticator) handleLogout(w http.ResponseWriter, r *http.Request) {
-	if a.mode == "google-oauth" && a.oauth != nil {
+	if (a.mode == "google-oauth" || a.mode == "iap-oauth") && a.oauth != nil {
 		a.oauth.HandleLogout(w, r)
 		return
 	}

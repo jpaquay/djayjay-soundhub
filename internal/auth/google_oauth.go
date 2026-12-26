@@ -23,6 +23,7 @@ import (
 
 const (
 	oauthStateTTL          = 10 * time.Minute
+	DefaultSessionTTL      = 7 * 24 * time.Hour
 	oauthAADState          = "djayjay_oauth_state"
 	oauthAADSession        = "djayjay_oauth_session"
 	DefaultGoogleAuthURL   = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -34,30 +35,34 @@ const (
 
 // GoogleOAuthConfig configures Authorization Code + PKCE S256 login.
 type GoogleOAuthConfig struct {
-	ClientID        string
-	ClientSecret    string
-	RedirectURL     string
-	PublicBaseURL   string
-	BasePath        string
-	AuthURL         string
-	TokenURL        string
-	UserInfoURL     string
-	RevokeURL       string
-	MasterSecret    []byte
-	Allowlist       emailAllowlist
-	AdminAllowlist  emailAllowlist
-	AllowPublicDemo bool
-	TrustedProxies  []*net.IPNet
+	ClientID         string
+	ClientSecret     string
+	RedirectURL      string
+	PublicBaseURL    string
+	BasePath         string
+	AuthURL          string
+	TokenURL         string
+	UserInfoURL      string
+	RevokeURL        string
+	MasterSecret     []byte
+	SessionTTL       time.Duration
+	Allowlist        emailAllowlist
+	AdminAllowlist   emailAllowlist
+	AllowPublicDemo  bool
+	TrustedProxies   []*net.IPNet
+	IsSessionRevoked func(ctx context.Context, p *Principal, issuedAtNano int64) bool
+	OnLogout         func(ctx context.Context, p *Principal, revokedAtNano int64)
 }
 
 // GoogleOAuthSession holds the encrypted user session stored in the cookie.
 type GoogleOAuthSession struct {
-	Subject     string `json:"sub"`
-	Email       string `json:"email"`
-	Name        string `json:"name"`
-	Picture     string `json:"picture,omitempty"`
-	AccessToken string `json:"access_token"`
-	ExpiresAt   int64  `json:"expires_at"`
+	Subject      string `json:"sub"`
+	Email        string `json:"email"`
+	Name         string `json:"name"`
+	Picture      string `json:"picture,omitempty"`
+	AccessToken  string `json:"access_token"`
+	ExpiresAt    int64  `json:"expires_at"`
+	IssuedAtNano int64  `json:"iat_ns,omitempty"`
 }
 
 type oauthStatePayload struct {
@@ -93,6 +98,9 @@ func NewGoogleOAuth(cfg GoogleOAuthConfig) (*GoogleOAuth, error) {
 	}
 	if cfg.BasePath == "" {
 		cfg.BasePath = "/"
+	}
+	if cfg.SessionTTL <= 0 {
+		cfg.SessionTTL = DefaultSessionTTL
 	}
 
 	master := cfg.MasterSecret
@@ -177,14 +185,18 @@ func (g *GoogleOAuth) Authenticate(r *http.Request) (*Principal, bool) {
 	if sub == "" {
 		sub = sess.Email
 	}
-	return &Principal{
+	p := &Principal{
 		Subject:    sub,
 		Email:      sess.Email,
 		Name:       name,
 		Picture:    sess.Picture,
 		AuthMethod: "google-oauth",
 		IsAdmin:    g.isAdminEmail(sess.Email),
-	}, true
+	}
+	if g.cfg.IsSessionRevoked != nil && g.cfg.IsSessionRevoked(r.Context(), p, sess.IssuedAtNano) {
+		return nil, false
+	}
+	return p, true
 }
 
 func (g *GoogleOAuth) isEmailAllowed(email string) bool {
@@ -360,18 +372,20 @@ func (g *GoogleOAuth) HandleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ttl := tok.ExpiresIn
-	if ttl <= 60 {
-		ttl = 3600
+	sessTTL := g.cfg.SessionTTL
+	if sessTTL <= 0 {
+		sessTTL = DefaultSessionTTL
 	}
-	expiresAt := g.now().UTC().Add(time.Duration(ttl) * time.Second).Unix()
+	nowUTC := g.now().UTC()
+	expiresAt := nowUTC.Add(sessTTL).Unix()
 	sealedSess, err := sealJSONWithAAD(g.sessAEAD, GoogleOAuthSession{
-		Subject:     info.Sub,
-		Email:       info.Email,
-		Name:        info.Name,
-		Picture:     info.Picture,
-		AccessToken: tok.AccessToken,
-		ExpiresAt:   expiresAt,
+		Subject:      info.Sub,
+		Email:        info.Email,
+		Name:         info.Name,
+		Picture:      info.Picture,
+		AccessToken:  tok.AccessToken,
+		ExpiresAt:    expiresAt,
+		IssuedAtNano: nowUTC.UnixNano(),
 	}, oauthAADSession)
 	if err != nil {
 		http.Redirect(w, r, appendQueryParam(returnTo, "oauth_error", "session_encrypt_failed"), http.StatusFound)
@@ -382,7 +396,7 @@ func (g *GoogleOAuth) HandleCallback(w http.ResponseWriter, r *http.Request) {
 		Name:     SessionCookieName,
 		Value:    sealedSess,
 		Path:     "/",
-		MaxAge:   ttl,
+		MaxAge:   int(sessTTL.Seconds()),
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Secure:   secure,
@@ -390,14 +404,34 @@ func (g *GoogleOAuth) HandleCallback(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, appendQueryParam(returnTo, "oauth", "connected"), http.StatusFound)
 }
 
-// HandleLogout revokes the access token (best-effort) and clears the session cookie.
+// HandleLogout revokes the access token (best-effort), runs the revocation hook, and clears the session cookie.
 func (g *GoogleOAuth) HandleLogout(w http.ResponseWriter, r *http.Request) {
-	var accessToken string
+	var (
+		accessToken string
+		principal   *Principal
+	)
 	if c, err := r.Cookie(SessionCookieName); err == nil && strings.TrimSpace(c.Value) != "" {
 		var sess GoogleOAuthSession
 		if err := openJSONWithAAD(g.sessAEAD, c.Value, &sess, oauthAADSession); err == nil {
 			accessToken = strings.TrimSpace(sess.AccessToken)
+			sub := strings.TrimSpace(sess.Subject)
+			if sub == "" {
+				sub = strings.TrimSpace(sess.Email)
+			}
+			if sub != "" || sess.Email != "" {
+				principal = &Principal{
+					Subject:    sub,
+					Email:      sess.Email,
+					Name:       sess.Name,
+					Picture:    sess.Picture,
+					AuthMethod: "google-oauth",
+					IsAdmin:    g.isAdminEmail(sess.Email),
+				}
+			}
 		}
+	}
+	if principal != nil && g.cfg.OnLogout != nil {
+		g.cfg.OnLogout(r.Context(), principal, g.now().UTC().UnixNano())
 	}
 	g.ClearSession(w, r)
 	if accessToken != "" {

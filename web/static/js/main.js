@@ -16,7 +16,13 @@ import {
 import { initMidi } from './midi-controller.js';
 import { createWakeLockManager } from './wake-lock.js';
 import { initMediaSession } from './media-session.js';
-import { refreshAuthState, renderAuthBadge } from './auth.js';
+import { initProfilePopover, refreshAuthState, renderAuthBadge, renderProfilePopover } from './auth.js';
+import {
+  getSavedTrackCues,
+  hydrateAuthenticatedProfile,
+  saveTrackCues,
+  schedulePreferenceSync,
+} from './profile-sync.js';
 import { initDjConsole, onActivate as onConsoleActivate } from './dj-console.js';
 import { initOutputPopover, refreshBrowserAudioDevices, refreshOutputs, updateOutputsInPlace } from './output-popover.js';
 import { initCrateDialog, openCrate } from './crate-dialog.js';
@@ -126,6 +132,9 @@ const engine = new AudioEngine({
   onRelayError: (err) => {
     actions.pushToast(`Live relay interrupted: ${err?.message || 'stream error'}`, 'alert');
   },
+  onCueChange: (_deckId, track, cues, deckState) => {
+    saveTrackCues(ctx, track, cues, deckState);
+  },
 });
 
 async function loadDeck(deckId, track) {
@@ -201,6 +210,18 @@ async function loadDeck(deckId, track) {
 
   try {
     await engine.loadTrack(key, enriched);
+    if (store.getState().auth.authenticated) {
+      const savedCue = getSavedTrackCues(ctx, enriched);
+      if (savedCue && Array.isArray(savedCue.hot_cues) && savedCue.hot_cues.length > 0) {
+        const arr = new Array(8).fill(null);
+        for (const hc of savedCue.hot_cues) {
+          if (hc && Number.isInteger(hc.index) && hc.index >= 0 && hc.index < 8) {
+            arr[hc.index] = hc.pos_sec;
+          }
+        }
+        engine.replaceCues(key, arr);
+      }
+    }
     actions.updateDeck(key, {
       track: enriched,
       loading: false,
@@ -425,6 +446,7 @@ async function attachMidi() {
     onLearnComplete: (action, sig) => {
       store.setState({ midiLearnTarget: null });
       actions.pushToast(`Mapped MIDI ${sig} to ${action}`, 'live');
+      schedulePreferenceSync(ctx);
     },
     onDeviceChange: (inputs) => {
       store.setState({
@@ -522,8 +544,28 @@ function wireGlobalShortcuts() {
   });
 }
 
+function handleOAuthReturnQuery() {
+  if (typeof window === 'undefined' || !window.location?.search) return;
+  const params = new URLSearchParams(window.location.search);
+  const oauthState = params.get('oauth');
+  const oauthError = params.get('oauth_error');
+  if (!oauthState && !oauthError) return;
+
+  if (oauthState === 'connected') {
+    actions.pushToast('Signed in with Google. Your DJ profile and crates sync automatically.', 'live');
+  } else if (oauthError) {
+    actions.pushToast(`Google sign-in note: ${oauthError}`, 'alert');
+  }
+  params.delete('oauth');
+  params.delete('oauth_error');
+  const qs = params.toString();
+  const nextUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash || ''}`;
+  window.history.replaceState({}, '', nextUrl);
+}
+
 async function bootstrapData() {
   actions.setDemoTracks(getDemoCatalog());
+  handleOAuthReturnQuery();
 
   const [capRes, statRes, outRes, savedFolder] = await Promise.allSettled([
     apiGet('api/capabilities'),
@@ -535,6 +577,9 @@ async function bootstrapData() {
 
   if (capRes.status === 'fulfilled' && capRes.value) {
     const c = capRes.value;
+    if (c.profile_backend) {
+      actions.setProfile(store.getState().profile, c.profile_backend);
+    }
     actions.setCapabilities({
       localLibrary: Boolean(c.local_library ?? c.media?.local),
       gcsLibrary: Boolean(c.gcs_library ?? c.media?.gcs),
@@ -557,7 +602,11 @@ async function bootstrapData() {
     actions.setSavedLocalFolder({ name: savedFolder.value.name, savedAt: savedFolder.value.savedAt });
   }
   if (engine.supportsSinkId()) {
-    refreshBrowserAudioDevices(false);
+    await refreshBrowserAudioDevices(false);
+  }
+
+  if (store.getState().auth.authenticated) {
+    await hydrateAuthenticatedProfile(ctx);
   }
 
   renderAuthBadge(document.getElementById('auth-slot'), ctx);
@@ -577,6 +626,12 @@ export const ctx = {
   clearLocalLibrary,
   enqueueTrack: (track) => actions.enqueueTrack(track),
   openCrate,
+  getMidiMappings: () => (midiController?.getLearnedMap ? midiController.getLearnedMap() : {}),
+  setMidiMappings: (map) => {
+    if (midiController?.setLearnedMap) {
+      midiController.setLearnedMap(map);
+    }
+  },
   toggleMidiLearn: () => {
     if (!midiController) return;
     const cur = store.getState().midiLearnTarget;
@@ -605,10 +660,12 @@ function init() {
 
   const consolePanel = document.getElementById('panel-console');
   const outputPopover = document.getElementById('output-popover');
+  const profilePopover = document.getElementById('profile-popover');
   const crateDialog = document.getElementById('crate-dialog');
 
   if (consolePanel) initDjConsole(consolePanel, ctx);
   if (outputPopover) initOutputPopover(outputPopover, ctx);
+  if (profilePopover) initProfilePopover(profilePopover, ctx);
   if (crateDialog) initCrateDialog(crateDialog, ctx);
 
   wakeLock = createWakeLockManager();
@@ -634,7 +691,9 @@ function init() {
     renderToasts();
     syncThemeSwitcher();
     renderAuthBadge(document.getElementById('auth-slot'), ctx);
+    renderProfilePopover();
     updateOutputsInPlace();
+    schedulePreferenceSync(ctx);
   });
 
   startSseSubscription();

@@ -13,16 +13,20 @@ import (
 )
 
 const (
-	DefaultMode             = "local"
-	DefaultListenAddr       = "127.0.0.1:8888"
-	DefaultStreamListenAddr = "127.0.0.1:8889"
-	DefaultStreamPublicBase = "http://127.0.0.1:8889"
-	DefaultPublicBaseURL    = "http://localhost:8888"
-	DefaultBasePath         = "/"
-	DefaultDataDir          = "./data"
-	DefaultCacheMaxBytes    = int64(2048) * 1024 * 1024 // 2 GiB
-	DefaultAuthMode         = "none"
-	minAuthTokenLength      = 16
+	DefaultMode                = "local"
+	DefaultListenAddr          = "127.0.0.1:8888"
+	DefaultStreamListenAddr    = "127.0.0.1:8889"
+	DefaultStreamPublicBase    = "http://127.0.0.1:8889"
+	DefaultPublicBaseURL       = "http://localhost:8888"
+	DefaultBasePath            = "/"
+	DefaultDataDir             = "./data"
+	DefaultCacheMaxBytes       = int64(2048) * 1024 * 1024 // 2 GiB
+	DefaultAuthMode            = "none"
+	DefaultProfileBackend      = "sqlite"
+	DefaultFirestoreDatabaseID = "(default)"
+	DefaultFirestoreCollection = "djayjay_users"
+	minAuthTokenLength         = 16
+	minCloudSessionSecretLen   = 32
 )
 
 var (
@@ -67,6 +71,10 @@ type Config struct {
 	AdminEmails         []string
 	IAPAudience         string
 	IAPJWKsURL          string
+	ProfileBackend      string
+	FirestoreProjectID  string
+	FirestoreDatabaseID string
+	FirestoreCollection string
 	TrustedProxyCIDRs   []string
 	LANAllowedCIDRs     []string
 	EnableSonos         bool
@@ -111,6 +119,9 @@ func defaultConfig() *Config {
 		CacheMaxBytes:       DefaultCacheMaxBytes,
 		AuthMode:            DefaultAuthMode,
 		PublicBaseURL:       DefaultPublicBaseURL,
+		ProfileBackend:      DefaultProfileBackend,
+		FirestoreDatabaseID: DefaultFirestoreDatabaseID,
+		FirestoreCollection: DefaultFirestoreCollection,
 		TrustedProxyCIDRs:   append([]string(nil), defaultTrustedProxyCIDRs...),
 		LANAllowedCIDRs:     append([]string(nil), defaultLANAllowedCIDRs...),
 	}
@@ -245,6 +256,27 @@ func applyEnv(cfg *Config) {
 		cfg.IAPJWKsURL = v
 	}
 
+	if v := env("DJAYJAY_PROFILE_BACKEND"); v != "" {
+		cfg.ProfileBackend = strings.ToLower(v)
+	}
+	if v := env("DJAYJAY_FIRESTORE_PROJECT"); v != "" {
+		cfg.FirestoreProjectID = v
+	} else if v := env("FIRESTORE_PROJECT_ID"); v != "" {
+		cfg.FirestoreProjectID = v
+	} else if cfg.ProfileBackend == "firestore" {
+		if v := env("DJAYJAY_GCP_PROJECT"); v != "" {
+			cfg.FirestoreProjectID = v
+		}
+	}
+	if v := env("DJAYJAY_FIRESTORE_DATABASE"); v != "" {
+		cfg.FirestoreDatabaseID = v
+	} else if v := env("FIRESTORE_DATABASE_ID"); v != "" {
+		cfg.FirestoreDatabaseID = v
+	}
+	if v := env("DJAYJAY_FIRESTORE_COLLECTION"); v != "" {
+		cfg.FirestoreCollection = v
+	}
+
 	if v := env("DJAYJAY_TRUSTED_PROXY_CIDRS"); v != "" {
 		cfg.TrustedProxyCIDRs = splitCSV(v)
 	} else if v := env("DJAYJAY_TRUSTED_PROXIES"); v != "" {
@@ -306,7 +338,7 @@ func applyFlags(cfg *Config, args []string) error {
 	fs.StringVar(&cfg.GCSBucket, "gcs-bucket", cfg.GCSBucket, "GCS bucket name")
 	fs.StringVar(&cfg.GCSPrefix, "gcs-prefix", cfg.GCSPrefix, "GCS object prefix")
 	fs.Int64Var(&cfg.CacheMaxBytes, "cache-max-bytes", cfg.CacheMaxBytes, "max cache size in bytes")
-	fs.StringVar(&cfg.AuthMode, "auth-mode", cfg.AuthMode, "auth mode (none|token|google-oauth|iap|tailscale)")
+	fs.StringVar(&cfg.AuthMode, "auth-mode", cfg.AuthMode, "auth mode (none|token|google-oauth|iap|iap-oauth|tailscale)")
 	fs.StringVar(&cfg.AuthToken, "auth-token", cfg.AuthToken, "bearer auth token")
 	fs.StringVar(&cfg.SessionSecret, "session-secret", cfg.SessionSecret, "session secret")
 	fs.BoolVar(&cfg.AllowPublicDemo, "allow-public-demo", cfg.AllowPublicDemo, "allow read-only public demo mode")
@@ -319,6 +351,10 @@ func applyFlags(cfg *Config, args []string) error {
 	fs.StringVar(&allowedDomains, "allowed-domains", allowedDomains, "comma-separated allowed email domains")
 	fs.StringVar(&adminEmails, "admin-emails", adminEmails, "comma-separated admin user emails")
 	fs.StringVar(&cfg.IAPAudience, "iap-audience", cfg.IAPAudience, "Cloud IAP JWT audience")
+	fs.StringVar(&cfg.ProfileBackend, "profile-backend", cfg.ProfileBackend, "profile store backend (sqlite|firestore)")
+	fs.StringVar(&cfg.FirestoreProjectID, "firestore-project", cfg.FirestoreProjectID, "Firestore GCP project ID")
+	fs.StringVar(&cfg.FirestoreDatabaseID, "firestore-database", cfg.FirestoreDatabaseID, "Firestore database ID")
+	fs.StringVar(&cfg.FirestoreCollection, "firestore-collection", cfg.FirestoreCollection, "Firestore root profile collection")
 	fs.StringVar(&trustedProxies, "trusted-proxies", trustedProxies, "comma-separated trusted proxy CIDRs")
 	fs.StringVar(&lanCIDRs, "lan-allowed-cidrs", lanCIDRs, "comma-separated LAN allowed CIDRs")
 	fs.BoolVar(&cfg.EnableSonos, "enable-sonos", cfg.EnableSonos, "enable Sonos output")
@@ -376,6 +412,19 @@ func (c *Config) Normalize() {
 	if c.AuthMode == "" {
 		c.AuthMode = DefaultAuthMode
 	}
+	c.ProfileBackend = strings.ToLower(strings.TrimSpace(c.ProfileBackend))
+	if c.ProfileBackend == "" {
+		c.ProfileBackend = DefaultProfileBackend
+	}
+	c.FirestoreProjectID = strings.TrimSpace(c.FirestoreProjectID)
+	c.FirestoreDatabaseID = strings.TrimSpace(c.FirestoreDatabaseID)
+	if c.FirestoreDatabaseID == "" {
+		c.FirestoreDatabaseID = DefaultFirestoreDatabaseID
+	}
+	c.FirestoreCollection = strings.TrimSpace(c.FirestoreCollection)
+	if c.FirestoreCollection == "" {
+		c.FirestoreCollection = DefaultFirestoreCollection
+	}
 	if c.DataDir == "" {
 		c.DataDir = DefaultDataDir
 	}
@@ -415,9 +464,12 @@ func (c *Config) Validate() error {
 		if len(strings.TrimSpace(c.AuthToken)) < minAuthTokenLength {
 			return fmt.Errorf("auth_mode=token requires AuthToken of at least %d characters", minAuthTokenLength)
 		}
-	case "google-oauth":
+	case "google-oauth", "iap-oauth":
 		if strings.TrimSpace(c.GoogleClientID) == "" || strings.TrimSpace(c.GoogleClientSecret) == "" {
-			return errors.New("auth_mode=google-oauth requires GoogleClientID and GoogleClientSecret")
+			return fmt.Errorf("auth_mode=%s requires GoogleClientID and GoogleClientSecret", c.AuthMode)
+		}
+		if c.Mode == "cloud" && len(strings.TrimSpace(c.SessionSecret)) < minCloudSessionSecretLen {
+			return fmt.Errorf("auth_mode=%s in cloud mode requires SessionSecret of at least %d characters", c.AuthMode, minCloudSessionSecretLen)
 		}
 	case "iap":
 		if strings.TrimSpace(c.IAPAudience) == "" {
@@ -429,6 +481,19 @@ func (c *Config) Validate() error {
 		}
 	default:
 		return fmt.Errorf("invalid auth_mode %q", c.AuthMode)
+	}
+
+	switch c.ProfileBackend {
+	case "sqlite":
+	case "firestore":
+		if c.FirestoreProjectID == "" {
+			return errors.New("profile_backend=firestore requires FirestoreProjectID")
+		}
+		if !isValidFirestoreCollection(c.FirestoreCollection) {
+			return fmt.Errorf("invalid firestore_collection %q: must match ^[a-zA-Z0-9_-]{1,64}$", c.FirestoreCollection)
+		}
+	default:
+		return fmt.Errorf("invalid profile_backend %q: must be sqlite or firestore", c.ProfileBackend)
 	}
 
 	if c.AllowLANPlayback && c.Mode == "cloud" {
@@ -535,6 +600,19 @@ func parseBoolEnv(key string) bool {
 func parseBoolStr(raw string) bool {
 	b, err := strconv.ParseBool(strings.TrimSpace(raw))
 	return err == nil && b
+}
+
+func isValidFirestoreCollection(name string) bool {
+	if len(name) == 0 || len(name) > 64 {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		ch := name[i]
+		if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 func envOrFlagSet(envKey string, args []string, flagName string) bool {

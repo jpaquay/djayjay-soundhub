@@ -27,6 +27,7 @@ const SHELL_ASSETS = [
   './js/wake-lock.js',
   './js/media-session.js',
   './js/auth.js',
+  './js/profile-sync.js',
   './js/output-popover.js',
   './js/crate-dialog.js',
   './js/automix-view.js',

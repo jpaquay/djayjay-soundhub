@@ -1,0 +1,70 @@
+rules_version = '2';
+
+// =============================================================================
+// DJayJay SoundHub Cloud Firestore Security Rules
+// =============================================================================
+//
+// SECURITY ARCHITECTURE: ZERO-TRUST API-MEDIATED MULTI-TENANCY
+// -----------------------------------------------------------------------------
+// DJayJay SoundHub mirrors ShelfBox's server-mediated storage architecture:
+//   1. Browser/mobile clients authenticate via Google OAuth 2.0 (PKCE S256 +
+//      AES-256-GCM HttpOnly session cookie) or verified Cloud IAP JWT assertions.
+//      Public unauthenticated visitors receive read-only Demo Mode and never
+//      read or write Firestore.
+//   2. All profile, cloud crate, and hot-cue reads/writes flow exclusively
+//      through the Go Cloud Run backend (/api/profile*). No client-side
+//      Firestore SDK is bundled (air-gapped CSP).
+//   3. The Go backend connects to Cloud Firestore via Server SDK IAM
+//      credentials (service account holding roles/datastore.user), bypassing
+//      direct client access while keeping all client access denied.
+//
+// =============================================================================
+// Assumed Data Model (Managed Exclusively by Go Backend via Server SDK)
+// =============================================================================
+//
+// Collection: djayjay_health
+// Document ID: ping
+//   Server-only connectivity probe read by FirestoreStore.Ping().
+//
+// Collection: djayjay_users/{uid}
+// Document ID: g_<google_sub> (unified across Google OAuth & Cloud IAP) or u_<sha256>
+// Fields:
+//   - uid, email, display_name, auth_method
+//   - preferences: { theme, density, wave_zoom_sec, auto_gain_target_lufs, ... }
+//   - midi_mappings: map<string, string>
+//   - created_at, updated_at, last_seen_at
+//
+// Subcollection: djayjay_users/{uid}/crates/{crateId}
+// Subcollection: djayjay_users/{uid}/cues/{trackKey}
+// Subcollection: djayjay_users/{uid}/settings/{key} (e.g., session_revoked_after)
+//
+// =============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    match /djayjay_health/{docId} {
+      allow read, write: if false;
+    }
+
+    match /djayjay_users/{uid} {
+      allow read, write: if false;
+
+      match /crates/{crateId} {
+        allow read, write: if false;
+      }
+
+      match /cues/{trackKey} {
+        allow read, write: if false;
+      }
+
+      match /settings/{key} {
+        allow read, write: if false;
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

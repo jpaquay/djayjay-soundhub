@@ -213,6 +213,7 @@ export class AudioEngine {
     this.onStateChange = options.onStateChange || null;
     this.onTrackEnded = options.onTrackEnded || null;
     this.onRelayError = options.onRelayError || null;
+    this.onCueChange = options.onCueChange || null;
 
     this.ctx = null;
     this.masterSum = null;
@@ -954,7 +955,24 @@ export class AudioEngine {
     }
     deck.cues[idx] = pos;
     this.#emitState(deck.id);
+    if (this.onCueChange) {
+      this.onCueChange(deck.id, deck.track, deck.cues.slice(), deck);
+    }
     return pos;
+  }
+
+  replaceCues(deckId, cuesArr) {
+    const deck = this.#getDeck(deckId);
+    if (!Array.isArray(cuesArr)) return;
+    const next = new Array(8).fill(null);
+    for (let i = 0; i < 8 && i < cuesArr.length; i += 1) {
+      const v = cuesArr[i];
+      if (v !== null && v !== undefined && Number.isFinite(Number(v)) && Number(v) >= 0) {
+        next[i] = clamp(Number(v), 0, deck.durationSec || 86400);
+      }
+    }
+    deck.cues = next;
+    this.#emitState(deck.id);
   }
 
   async jumpCue(deckId, slot) {
@@ -976,6 +994,9 @@ export class AudioEngine {
     const idx = clamp(Math.floor(slot), 0, 7);
     deck.cues[idx] = null;
     this.#emitState(deck.id);
+    if (this.onCueChange) {
+      this.onCueChange(deck.id, deck.track, deck.cues.slice(), deck);
+    }
   }
 
   getCues(deckId) {

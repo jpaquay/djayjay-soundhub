@@ -1,7 +1,8 @@
-import { apiGet, apiPost } from './api.js';
+import { apiGet, apiPost, resolveApiUrl } from './api.js';
 import { camelotRelation, isHarmonicMatch } from './camelot.js';
 import { formatTime, h, clear, mount } from './dom.js';
 import { icon } from './icons.js';
+import { saveCloudCrate } from './profile-sync.js';
 
 const SOURCES = [
   { id: 'all', label: 'All' },
@@ -421,6 +422,32 @@ function buildDialog() {
     [icon('music', 14), 'Load Demo Mix (A + B)'],
   );
 
+  const cloudSyncBtn = h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn btn-secondary btn-sm',
+      onClick: async () => {
+        const st = appCtx?.store?.getState();
+        if (!st?.auth?.authenticated) {
+          window.location.assign(resolveApiUrl('auth/login'));
+          return;
+        }
+        const tracksToSave = (st.crate?.queue || []).length > 0
+          ? st.crate.queue
+          : [st.decks?.A?.track, st.decks?.B?.track].filter(Boolean);
+        try {
+          const saved = await saveCloudCrate(appCtx, `Crate ${new Date().toISOString().slice(0, 10)}`, tracksToSave);
+          appCtx?.toast?.(`Saved "${saved?.name || 'Crate'}" to cloud profile`, 'live');
+          syncLocalButtons();
+        } catch (err) {
+          appCtx?.toast?.(`Cloud crate save failed: ${err.message}`, 'alert');
+        }
+      },
+    },
+    [icon('cloud', 14), 'Save Cloud Crate'],
+  );
+
   const scanBtn = h(
     'button',
     {
@@ -468,7 +495,7 @@ function buildDialog() {
       h('div', { class: 'crate-dialog-body' }, [
         searchInput,
         h('div', { class: 'toolbar' }, [chipsWrap, harmonicBtn]),
-        h('div', { class: 'toolbar' }, [demoMixBtn, localFolderBtn, reconnectBtn, localFilesBtn, clearLocalBtn, scanBtn]),
+        h('div', { class: 'toolbar' }, [demoMixBtn, localFolderBtn, reconnectBtn, localFilesBtn, clearLocalBtn, cloudSyncBtn, scanBtn]),
         h(
           'div',
           { class: 'deck-track-artist' },
@@ -483,7 +510,7 @@ function buildDialog() {
     appCtx?.actions?.setCrateOpen(false);
   });
 
-  dom = { searchInput, chipsWrap, harmonicBtn, reconnectBtn, clearLocalBtn, resultsList };
+  dom = { searchInput, chipsWrap, harmonicBtn, reconnectBtn, clearLocalBtn, cloudSyncBtn, resultsList };
   dialogRoot.appendChild(inner);
 }
 
@@ -499,6 +526,18 @@ function syncLocalButtons() {
   }
   if (dom?.clearLocalBtn) {
     dom.clearLocalBtn.classList.toggle('hidden', !hasLocal && !saved);
+  }
+  if (dom?.cloudSyncBtn) {
+    const isAuth = Boolean(st?.auth?.authenticated);
+    clear(dom.cloudSyncBtn);
+    if (isAuth) {
+      const count = Array.isArray(st?.cloudCrates) ? st.cloudCrates.length : 0;
+      mount(dom.cloudSyncBtn, [icon('cloud', 14), `Save Cloud Crate (${count})`]);
+    } else if (st?.auth?.oauthConfigured) {
+      mount(dom.cloudSyncBtn, [icon('logIn', 14), 'Sign in to Sync Crates']);
+    } else {
+      dom.cloudSyncBtn.classList.add('hidden');
+    }
   }
 }
 

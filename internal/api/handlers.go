@@ -63,6 +63,7 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 		"version":             "2.0",
 		"mode":                s.cfg.Mode,
 		"asset_version":       s.static.BootVersion(),
+		"profile_backend":     s.profileBackend(),
 		"allow_public_demo":   s.cfg.AllowPublicDemo,
 		"allow_lan_playback":  s.cfg.AllowLANPlayback && s.cfg.Mode != "cloud",
 		"local_library":       caps.Local,
@@ -120,9 +121,10 @@ func (s *Server) statusPayload(ctx context.Context) map[string]any {
 	}
 
 	return map[string]any{
-		"ok":          true,
-		"mode":        s.cfg.Mode,
-		"scanning":    s.scanning.Load(),
+		"ok":              true,
+		"mode":            s.cfg.Mode,
+		"profile_backend": s.profileBackend(),
+		"scanning":        s.scanning.Load(),
 		"last_scan":   lastScan,
 		"library":     stats,
 		"cache":       cacheStats,

@@ -1,6 +1,7 @@
 const VALID_THEMES = new Set(['glass', 'oled', 'daylight']);
 const VALID_DENSITIES = new Set(['pro', 'party', 'automix']);
 const VALID_MOBILE_STAGES = new Set(['deckA', 'mixer', 'deckB', 'pads', 'crate', 'auto']);
+const VALID_ROUTING_MODES = new Set(['auto', 'direct', 'live_relay']);
 
 function readInitialTheme() {
   if (typeof document !== 'undefined') {
@@ -70,6 +71,7 @@ let state = {
     mode: 'none',
     configured: false,
     oauthConfigured: false,
+    iapConfigured: false,
     authenticated: false,
     allowPublicDemo: false,
     allowLanPlayback: false,
@@ -78,6 +80,12 @@ let state = {
     isAdmin: false,
     user: null,
   },
+  profile: null,
+  profileBackend: 'sqlite',
+  profileSyncing: false,
+  cloudCrates: [],
+  cloudCues: {},
+  routingMode: 'auto',
   capabilities: {
     localLibrary: false,
     gcsLibrary: false,
@@ -212,6 +220,41 @@ export const actions = {
   setAuth(authPatch) {
     store.setState({
       auth: { ...state.auth, ...(authPatch || {}) },
+    });
+  },
+
+  setRoutingMode(mode) {
+    const next = VALID_ROUTING_MODES.has(mode) ? mode : 'auto';
+    if (state.routingMode !== next) {
+      store.setState({ routingMode: next });
+    }
+  },
+
+  setProfile(profile, backend = state.profileBackend) {
+    store.setState({
+      profile: profile || null,
+      profileBackend: backend || state.profileBackend || 'sqlite',
+    });
+  },
+
+  setProfileSyncing(syncing) {
+    store.setState({ profileSyncing: Boolean(syncing) });
+  },
+
+  setCloudCrates(crates) {
+    store.setState({ cloudCrates: Array.isArray(crates) ? crates : [] });
+  },
+
+  setCloudCues(cuesMap) {
+    store.setState({ cloudCues: cuesMap && typeof cuesMap === 'object' ? { ...cuesMap } : {} });
+  },
+
+  resetCloudProfileState() {
+    store.setState({
+      profile: null,
+      profileSyncing: false,
+      cloudCrates: [],
+      cloudCues: {},
     });
   },
 

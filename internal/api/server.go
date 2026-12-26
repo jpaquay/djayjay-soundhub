@@ -19,6 +19,7 @@ import (
 	"github.com/jpaquay/djayjay-soundhub/internal/events"
 	"github.com/jpaquay/djayjay-soundhub/internal/media"
 	"github.com/jpaquay/djayjay-soundhub/internal/outputs"
+	"github.com/jpaquay/djayjay-soundhub/internal/profile"
 	"github.com/jpaquay/djayjay-soundhub/internal/scanner"
 	"github.com/jpaquay/djayjay-soundhub/internal/security"
 	"github.com/jpaquay/djayjay-soundhub/internal/stream"
@@ -35,6 +36,7 @@ type Dependencies struct {
 	Auth      auth.Authenticator
 	Bus       *events.Bus
 	Store     *catalog.Store
+	Profiles  profile.Store
 	Provider  media.Provider
 	Cache     *media.LRUCache
 	Tokens    *stream.TokenStore
@@ -55,6 +57,7 @@ type Server struct {
 	auth           auth.Authenticator
 	bus            *events.Bus
 	store          *catalog.Store
+	profiles       profile.Store
 	provider       media.Provider
 	cache          *media.LRUCache
 	tokens         *stream.TokenStore
@@ -118,6 +121,7 @@ func NewServer(deps Dependencies) (*Server, error) {
 		auth:           deps.Auth,
 		bus:            deps.Bus,
 		store:          deps.Store,
+		profiles:       deps.Profiles,
 		provider:       deps.Provider,
 		cache:          deps.Cache,
 		tokens:         deps.Tokens,
@@ -222,6 +226,21 @@ func (s *Server) buildHandler() http.Handler {
 
 	mux.Handle("PUT /api/dj/analysis/{id}", s.auth.RequireUserMutation(http.HandlerFunc(s.handlePutAnalysis)))
 	mux.Handle("PUT /api/dj/peaks/{id}", s.auth.RequireUserMutation(http.HandlerFunc(s.handlePutPeaks)))
+
+	// Authenticated per-user Profile, Cloud Crates & Track Cues endpoints
+	// Strictly gated with RequireUserMutation so unauthenticated Demo visitors receive 401/403 (zero Firestore reads).
+	mux.Handle("GET /api/profile", s.auth.RequireUserMutation(http.HandlerFunc(s.handleGetProfile)))
+	mux.Handle("PUT /api/profile", s.auth.RequireUserMutation(http.HandlerFunc(s.handlePutProfile)))
+	mux.Handle("DELETE /api/profile", s.auth.RequireUserMutation(http.HandlerFunc(s.handleDeleteProfile)))
+	mux.Handle("GET /api/profile/export", s.auth.RequireUserMutation(http.HandlerFunc(s.handleExportProfile)))
+	mux.Handle("GET /api/profile/crates", s.auth.RequireUserMutation(http.HandlerFunc(s.handleListProfileCrates)))
+	mux.Handle("POST /api/profile/crates", s.auth.RequireUserMutation(http.HandlerFunc(s.handleSaveProfileCrate)))
+	mux.Handle("PUT /api/profile/crates/{id}", s.auth.RequireUserMutation(http.HandlerFunc(s.handleSaveProfileCrate)))
+	mux.Handle("DELETE /api/profile/crates/{id}", s.auth.RequireUserMutation(http.HandlerFunc(s.handleDeleteProfileCrate)))
+	mux.Handle("GET /api/profile/cues", s.auth.RequireUserMutation(http.HandlerFunc(s.handleListTrackCues)))
+	mux.Handle("GET /api/profile/cues/{key}", s.auth.RequireUserMutation(http.HandlerFunc(s.handleGetTrackCues)))
+	mux.Handle("PUT /api/profile/cues/{key}", s.auth.RequireUserMutation(http.HandlerFunc(s.handlePutTrackCues)))
+	mux.Handle("DELETE /api/profile/cues/{key}", s.auth.RequireUserMutation(http.HandlerFunc(s.handleDeleteTrackCues)))
 
 	// Server-admin mutation endpoints (RequireMutation)
 	mux.Handle("POST /api/library/scan", s.auth.RequireMutation(http.HandlerFunc(s.handleLibraryScan)))

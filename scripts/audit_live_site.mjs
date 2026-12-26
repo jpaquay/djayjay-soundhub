@@ -549,6 +549,34 @@ export async function auditLiveSite(options) {
     });
   }
 
+  // 8. Unauthenticated profile route GET /api/profile -> 401 (or 403 if auth_mode=none)
+  try {
+    const res = await fetchWithTimeout(
+      fetchImpl,
+      `${cleanBase}/api/profile`,
+      { method: 'GET', redirect: 'manual' },
+      timeoutMs,
+    );
+    await drainBody(res);
+    const expected = authMode === 'none' ? 403 : 401;
+    const ok = res.status === expected;
+    checks.push({
+      id: 'auth.unauthenticated_profile_route',
+      name: `Unauthenticated GET /api/profile (${expected})`,
+      ok,
+      detail: ok
+        ? `Rejected unauthenticated profile read with HTTP ${res.status}`
+        : `Expected HTTP ${expected} (auth_mode=${authMode}), got HTTP ${res.status}`,
+    });
+  } catch (err) {
+    checks.push({
+      id: 'auth.unauthenticated_profile_route',
+      name: 'Unauthenticated GET /api/profile (401)',
+      ok: false,
+      detail: `Request failed: ${err.message}`,
+    });
+  }
+
   const passed = checks.filter((c) => c.ok).length;
   const failed = checks.length - passed;
   return {

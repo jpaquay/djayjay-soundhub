@@ -21,8 +21,13 @@ ADMIN_EMAILS="${ADMIN_EMAILS:-}"
 ALLOWED_EMAILS="${ALLOWED_EMAILS:-}"
 ALLOWED_DOMAINS="${ALLOWED_DOMAINS:-}"
 GCS_BUCKET="${GCS_BUCKET:-}"
-AUTH_MODE="${AUTH_MODE:-google-oauth}"
+AUTH_MODE="${AUTH_MODE:-iap-oauth}"
 ALLOW_PUBLIC_DEMO="${ALLOW_PUBLIC_DEMO:-true}"
+IAP_AUDIENCE="${IAP_AUDIENCE:-}"
+PROFILE_BACKEND="${PROFILE_BACKEND:-firestore}"
+FIRESTORE_PROJECT_ID="${FIRESTORE_PROJECT_ID:-${RUN_PROJECT}}"
+FIRESTORE_DATABASE_ID="${FIRESTORE_DATABASE_ID:-(default)}"
+FIRESTORE_COLLECTION="${FIRESTORE_COLLECTION:-djayjay_users}"
 CONCURRENCY="${CONCURRENCY:-80}"
 MAX_INSTANCES="${MAX_INSTANCES:-2}"
 PORT="${PORT:-8888}"
@@ -77,8 +82,13 @@ Environment variables:
   ALLOWED_EMAILS               Optional comma-separated allowed user email list
   ALLOWED_DOMAINS              Optional comma-separated allowed Google domain list
   GCS_BUCKET                   Optional GCS media bucket name
-  AUTH_MODE                    DJAYJAY_AUTH_MODE (default: google-oauth)
+  AUTH_MODE                    DJAYJAY_AUTH_MODE (default: iap-oauth)
   ALLOW_PUBLIC_DEMO            DJAYJAY_ALLOW_PUBLIC_DEMO (default: true)
+  IAP_AUDIENCE                 Optional Cloud IAP JWT audience (/projects/<num>/locations/<region>/services/<svc>)
+  PROFILE_BACKEND              DJAYJAY_PROFILE_BACKEND (sqlite|firestore, default: firestore)
+  FIRESTORE_PROJECT_ID         DJAYJAY_FIRESTORE_PROJECT (default: RUN_PROJECT)
+  FIRESTORE_DATABASE_ID        DJAYJAY_FIRESTORE_DATABASE (default: (default))
+  FIRESTORE_COLLECTION         DJAYJAY_FIRESTORE_COLLECTION (default: djayjay_users)
   CONCURRENCY                  Max concurrent requests per container (default: 80)
   MAX_INSTANCES                Cloud Run max instances (default: 2)
   SESSION_SECRET_NAME          Secret Manager name for DJAYJAY_SESSION_SECRET (default: djay-session-secret)
@@ -142,9 +152,12 @@ fi
 
 if [[ "${SKIP_APIS}" == "false" ]]; then
   echo "==> Ensuring required runtime APIs on ${RUN_PROJECT}"
+  RUNTIME_APIS=(run.googleapis.com secretmanager.googleapis.com)
+  if [[ "${PROFILE_BACKEND}" == "firestore" ]]; then
+    RUNTIME_APIS+=(firestore.googleapis.com)
+  fi
   run_cmd "${GCLOUD_BASE[@]}" services enable \
-    run.googleapis.com \
-    secretmanager.googleapis.com \
+    "${RUNTIME_APIS[@]}" \
     --project="${RUN_PROJECT}"
 
   if [[ "${SKIP_BUILD}" == "false" ]]; then
@@ -205,17 +218,33 @@ else
   echo "WARN: Google OAuth secrets ('${OAUTH_CLIENT_ID_SECRET_NAME}', '${OAUTH_CLIENT_SECRET_NAME}') not found in ${RUN_PROJECT}."
 fi
 
+if [[ "${PROFILE_BACKEND}" == "firestore" && -n "${SERVICE_ACCOUNT}" ]]; then
+  echo "==> Ensuring roles/datastore.user on ${RUN_PROJECT} for ${SERVICE_ACCOUNT}"
+  run_cmd "${GCLOUD_BASE[@]}" projects add-iam-policy-binding "${RUN_PROJECT}" \
+    --member="serviceAccount:${SERVICE_ACCOUNT}" \
+    --role="roles/datastore.user" \
+    --condition=None \
+    --quiet >/dev/null
+fi
+
 ENV_ITEMS=(
   "DJAYJAY_ENV=prod"
   "DJAYJAY_MODE=cloud"
   "DJAYJAY_STREAM_PORT=0"
   "DJAYJAY_AUTH_MODE=${AUTH_MODE}"
   "DJAYJAY_ALLOW_PUBLIC_DEMO=${ALLOW_PUBLIC_DEMO}"
+  "DJAYJAY_PROFILE_BACKEND=${PROFILE_BACKEND}"
+  "DJAYJAY_FIRESTORE_PROJECT=${FIRESTORE_PROJECT_ID:-${RUN_PROJECT}}"
+  "DJAYJAY_FIRESTORE_DATABASE=${FIRESTORE_DATABASE_ID}"
+  "DJAYJAY_FIRESTORE_COLLECTION=${FIRESTORE_COLLECTION}"
   "DJAYJAY_DATA_DIR=/tmp/djayjay-data"
   "DJAYJAY_CACHE_DIR=/tmp/djayjay-cache"
   "DJAYJAY_GCP_PROJECT=${RUN_PROJECT}"
   "DJAYJAY_GCP_REGION=${REGION}"
 )
+if [[ -n "${IAP_AUDIENCE}" ]]; then
+  ENV_ITEMS+=("DJAYJAY_IAP_AUDIENCE=${IAP_AUDIENCE}")
+fi
 if [[ -n "${PUBLIC_BASE_URL}" ]]; then
   ENV_ITEMS+=("DJAYJAY_PUBLIC_BASE_URL=${PUBLIC_BASE_URL}")
 fi

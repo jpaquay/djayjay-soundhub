@@ -5,9 +5,12 @@ import { icon } from './icons.js';
 let popoverRoot = null;
 let appCtx = null;
 
-let routingMode = 'auto'; // 'auto' | 'direct' | 'live_relay'
 let deviceListenerAttached = false;
 const volumeTimers = new Map();
+
+function getRoutingMode() {
+  return appCtx?.store?.getState()?.routingMode || 'auto';
+}
 
 let layoutRefs = null;
 const roomRows = new Map();
@@ -115,7 +118,7 @@ async function selectBrowserSink(sinkId) {
   }
 }
 
-async function selectOutput(family, targetId = null, requestedMode = routingMode) {
+async function selectOutput(family, targetId = null, requestedMode = getRoutingMode()) {
   const state = appCtx?.store?.getState();
   const qIds = (state?.crate?.queue || [])
     .filter((t) => t?.source === 'library' && t?.id != null)
@@ -262,7 +265,7 @@ function createRoomRow(room) {
     role: 'radio',
     class: 'btn btn-secondary btn-sm',
     'aria-checked': 'false',
-    onClick: () => selectOutput('sonos', room.coordinator_id || room.id, routingMode),
+    onClick: () => selectOutput('sonos', room.coordinator_id || room.id, getRoutingMode()),
   });
   const titleEl = h('span', { class: 'deck-track-title' });
   const subEl = h('span', { class: 'deck-track-artist' });
@@ -363,7 +366,7 @@ function createCastRow(dev) {
     role: 'radio',
     class: 'btn btn-secondary btn-sm',
     'aria-checked': 'false',
-    onClick: () => selectOutput('cast', dev.id, routingMode),
+    onClick: () => selectOutput('cast', dev.id, getRoutingMode()),
   });
   const titleEl = h('span', { class: 'deck-track-title' });
   const statusEl = h('span', { class: 'badge' });
@@ -593,7 +596,7 @@ function buildPopoverScaffold() {
       type: 'button',
       class: 'chip active',
       onClick: () => {
-        routingMode = 'auto';
+        appCtx?.actions?.setRoutingMode?.('auto');
         updateOutputsInPlace();
       },
     },
@@ -605,7 +608,7 @@ function buildPopoverScaffold() {
       type: 'button',
       class: 'chip',
       onClick: () => {
-        routingMode = 'direct';
+        appCtx?.actions?.setRoutingMode?.('direct');
         updateOutputsInPlace();
       },
     },
@@ -617,7 +620,7 @@ function buildPopoverScaffold() {
       type: 'button',
       class: 'chip',
       onClick: () => {
-        routingMode = 'live_relay';
+        appCtx?.actions?.setRoutingMode?.('live_relay');
         updateOutputsInPlace();
       },
     },
@@ -823,6 +826,7 @@ export function updateOutputsInPlace() {
   }
 
   // Network routing mode section
+  const routingMode = getRoutingMode();
   layoutRefs.modeGroup.classList.toggle('hidden', !hasNetworkOutputs);
   layoutRefs.autoModeBtn.className = routingMode === 'auto' ? 'chip active' : 'chip';
   layoutRefs.directModeBtn.className = routingMode === 'direct' ? 'chip active' : 'chip';

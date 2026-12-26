@@ -23,6 +23,7 @@ import (
 	"github.com/jpaquay/djayjay-soundhub/internal/events"
 	"github.com/jpaquay/djayjay-soundhub/internal/media"
 	"github.com/jpaquay/djayjay-soundhub/internal/outputs"
+	"github.com/jpaquay/djayjay-soundhub/internal/profile"
 	"github.com/jpaquay/djayjay-soundhub/internal/security"
 	"github.com/jpaquay/djayjay-soundhub/internal/stream"
 	"github.com/jpaquay/djayjay-soundhub/web"
@@ -80,10 +81,61 @@ func runWithContext(sigCtx context.Context, args []string) error {
 	bus := events.NewBus(16)
 	defer bus.Close()
 
+	var profileStore profile.Store
+	if cfg.ProfileBackend == "firestore" {
+		fsCtx, fsCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		fsStore, ferr := profile.OpenFirestore(fsCtx, cfg.FirestoreProjectID, cfg.FirestoreDatabaseID, cfg.FirestoreCollection)
+		if ferr != nil {
+			fsCancel()
+			return fmt.Errorf("init firestore profile store: %w", ferr)
+		}
+		if perr := fsStore.Ping(fsCtx); perr != nil {
+			fsCancel()
+			_ = fsStore.Close()
+			return fmt.Errorf("ping firestore profile store: %w", perr)
+		}
+		fsCancel()
+		profileStore = fsStore
+		logger.Info("Firestore user profile store connected",
+			"project", cfg.FirestoreProjectID,
+			"database", cfg.FirestoreDatabaseID,
+			"collection", cfg.FirestoreCollection,
+		)
+	} else {
+		profileDB := strings.TrimSpace(os.Getenv("DJAYJAY_PROFILE_DB"))
+		if profileDB == "" {
+			profileDB = filepath.Join(dataDir, "profiles.sqlite")
+		}
+		sqStore, serr := profile.OpenSQLite(profileDB)
+		if serr != nil {
+			return fmt.Errorf("open sqlite profile store: %w", serr)
+		}
+		profileStore = sqStore
+	}
+	defer func() { _ = profileStore.Close() }()
+
 	authenticator, err := auth.NewAuthenticator(cfg)
 	if err != nil {
 		return fmt.Errorf("init auth: %w", err)
 	}
+	authenticator.SetRevocationHooks(
+		func(ctx context.Context, p *auth.Principal, issuedAtNano int64) bool {
+			uid, terr := profile.TenantID(p)
+			if terr != nil {
+				return false
+			}
+			return profileStore.IsSessionRevoked(ctx, uid, issuedAtNano)
+		},
+		func(ctx context.Context, p *auth.Principal, revokedAtNano int64) {
+			uid, terr := profile.TenantID(p)
+			if terr != nil {
+				return
+			}
+			if rerr := profileStore.RevokeSessionsBefore(ctx, uid, revokedAtNano); rerr != nil {
+				logger.Warn("persist session revocation failed", "err", security.SanitizeError(rerr, 120))
+			}
+		},
+	)
 
 	cache, err := media.NewLRUCache(audioCacheDir, cfg.CacheMaxBytes)
 	if err != nil {
@@ -219,6 +271,7 @@ func runWithContext(sigCtx context.Context, args []string) error {
 		Auth:      authenticator,
 		Bus:       bus,
 		Store:     store,
+		Profiles:  profileStore,
 		Provider:  provider,
 		Cache:     cache,
 		Tokens:    tokens,
