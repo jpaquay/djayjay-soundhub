@@ -9,22 +9,38 @@
 
   .app-header {
     --header-h: 48px;
-    padding: 4px max(8px, env(safe-area-inset-right)) 4px max(8px, env(safe-area-inset-left));
-    gap: 4px;
+    padding: 4px max(8px, env(safe-area-inset-right)) 4px max(10px, env(safe-area-inset-left));
+    gap: 6px;
   }
 
   .brand-suffix,
-  .kbd-hint,
-  .theme-btn-label,
-  .btn-header .btn-label,
-  .auth-demo-badge {
+  .header-divider,
+  .app-footer,
+  .btn-header .btn-label {
     display: none;
   }
 
-  .theme-btn {
-    padding: 0 8px;
-    min-width: 34px;
+  .header-controls {
+    gap: 2px;
+  }
+
+  .btn-header {
+    min-width: 44px;
+    width: 44px;
+    padding: 0;
+  }
+
+  .popover-oss-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding-top: 10px;
+    margin-top: 10px;
+    border-top: 1px solid var(--border-subtle);
     font-size: var(--fs-sm);
+    color: var(--text-2);
   }
 
   .app-main {
@@ -235,9 +251,9 @@
   }
 
   .brand-suffix,
-  .theme-btn-label,
+  .header-divider,
+  .app-footer,
   .btn-header .btn-label,
-  .kbd-hint,
   .console-toolbar,
   .mobile-stage-tabs,
   .mobile-mix-dock,
@@ -247,6 +263,29 @@
   .beat-phase-strip,
   .desktop-sampler-panel {
     display: none;
+  }
+
+  .header-controls {
+    gap: 2px;
+  }
+
+  .btn-header {
+    min-width: 44px;
+    width: 44px;
+    padding: 0;
+  }
+
+  .popover-oss-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding-top: 10px;
+    margin-top: 10px;
+    border-top: 1px solid var(--border-subtle);
+    font-size: var(--fs-sm);
+    color: var(--text-2);
   }
 
   .app-main {

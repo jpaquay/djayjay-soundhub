@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="./css/mobile.css?v=__ASSET_V__">
   <link rel="stylesheet" href="./css/crate.css?v=__ASSET_V__">
   <script src="./js/theme-init.js?v=__ASSET_V__"></script>
+  <script src="./js/nd-analytics.js?v=__ASSET_V__" defer></script>
   <script type="module" src="./js/main.js?v=__ASSET_V__"></script>
 </head>
 <body>
@@ -27,37 +28,26 @@
       </div>
 
       <div class="header-controls">
-        <div class="theme-switcher" role="group" aria-label="Theme switcher">
-          <button type="button" class="theme-btn active" data-theme-pick="glass" aria-pressed="true" aria-label="Atmospheric Glass theme" title="Atmospheric Glass">
-            <span class="btn-icon" data-icon="layers" aria-hidden="true"></span>
-            <span class="theme-btn-label">Glass</span>
-          </button>
-          <button type="button" class="theme-btn" data-theme-pick="oled" aria-pressed="false" aria-label="Midnight OLED theme" title="Midnight OLED">
-            <span class="btn-icon" data-icon="moon" aria-hidden="true"></span>
-            <span class="theme-btn-label">OLED</span>
-          </button>
-          <button type="button" class="theme-btn" data-theme-pick="daylight" aria-pressed="false" aria-label="Daylight Studio theme" title="Daylight Studio">
-            <span class="btn-icon" data-icon="sun" aria-hidden="true"></span>
-            <span class="theme-btn-label">Day</span>
-          </button>
-        </div>
-
-        <div id="auth-slot" class="auth-slot"></div>
-
-        <button id="btn-open-crate" class="btn btn-secondary btn-header" type="button" aria-haspopup="dialog" aria-controls="crate-dialog" aria-label="Open Crate and Local Files">
+        <button id="btn-open-crate" class="btn btn-header btn-header-quiet" type="button" aria-haspopup="dialog" aria-controls="crate-dialog" title="Open Crate and Local Files (Cmd+K)" aria-label="Open Crate and Local Files">
           <span class="btn-icon" data-icon="search" aria-hidden="true"></span>
           <span class="btn-label">Crate</span>
-          <kbd class="kbd-hint">Cmd+K</kbd>
         </button>
 
-        <button id="btn-output-router" class="btn btn-secondary btn-header" type="button" popovertarget="output-popover" aria-haspopup="dialog" aria-label="Audio Outputs">
+        <button id="btn-output-router" class="btn btn-header btn-header-quiet" type="button" popovertarget="output-popover" aria-haspopup="dialog" aria-label="Audio Outputs">
           <span class="btn-icon" data-icon="speaker" aria-hidden="true"></span>
           <span class="btn-label">Outputs</span>
         </button>
 
-        <button id="btn-panic-mute" class="btn btn-danger btn-header" type="button" aria-pressed="false" title="Immediately mute all decks and hardware outputs" aria-label="Panic mute">
+        <button id="btn-theme-toggle" class="btn btn-header btn-header-quiet btn-header-icon" type="button" popovertarget="theme-popover" aria-haspopup="dialog" aria-controls="theme-popover" title="Switch appearance theme" aria-label="Appearance">
+          <span id="theme-toggle-icon" class="btn-icon" data-icon="layers" aria-hidden="true"></span>
+        </button>
+
+        <span class="header-divider" aria-hidden="true"></span>
+
+        <div id="auth-slot" class="auth-slot"></div>
+
+        <button id="btn-panic-mute" class="btn btn-header btn-header-panic btn-header-icon" type="button" aria-pressed="false" title="Panic mute: immediately stop all decks and hardware outputs" aria-label="Panic mute">
           <span class="btn-icon" data-icon="panic" aria-hidden="true"></span>
-          <span class="btn-label">Panic mute</span>
         </button>
       </div>
     </header>
@@ -74,12 +64,79 @@
         </div>
       </section>
     </main>
+
+    <footer class="app-footer" role="contentinfo">
+      <p class="footer-row">
+        <a href="https://github.com/jpaquay/djayjay-soundhub" target="_blank" rel="noopener noreferrer" class="footer-link">
+          <span class="footer-icon" data-icon="github" aria-hidden="true"></span>
+          <span>GitHub</span>
+        </a>
+        <span class="footer-sep" aria-hidden="true">&middot;</span>
+        <a href="https://web3.netdev.be/" target="_blank" rel="noopener noreferrer" class="footer-link">
+          <span>Made with</span>
+          <span class="footer-icon footer-heart" data-icon="heart" aria-hidden="true"></span>
+          <span>by web3.netdev.be</span>
+        </a>
+        <span class="footer-sep" aria-hidden="true">&middot;</span>
+        <button type="button" id="privacy-open-btn" class="footer-link footer-action-btn">
+          <span class="footer-icon" data-icon="lock" aria-hidden="true"></span>
+          <span>Privacy</span>
+        </button>
+        <span class="footer-sep" aria-hidden="true">&middot;</span>
+        <button type="button" data-nd-consent class="footer-link footer-action-btn">
+          <span class="footer-icon" data-icon="shield" aria-hidden="true"></span>
+          <span>Cookies</span>
+        </button>
+      </p>
+    </footer>
   </div>
 
   <input id="local-file-input" type="file" accept="audio/*,.mp3,.flac,.wav,.ogg,.opus,.m4a,.aac,.aiff,.aif" multiple hidden>
+  <div id="theme-popover" popover="auto" class="theme-popover" aria-label="Appearance theme">
+    <div class="theme-popover-title">Appearance</div>
+    <button type="button" class="theme-option active" data-theme-pick="glass" aria-pressed="true">
+      <span class="btn-icon" data-icon="layers" aria-hidden="true"></span>
+      <span>Atmospheric Glass</span>
+    </button>
+    <button type="button" class="theme-option" data-theme-pick="oled" aria-pressed="false">
+      <span class="btn-icon" data-icon="moon" aria-hidden="true"></span>
+      <span>Midnight OLED</span>
+    </button>
+    <button type="button" class="theme-option" data-theme-pick="daylight" aria-pressed="false">
+      <span class="btn-icon" data-icon="sun" aria-hidden="true"></span>
+      <span>Daylight Studio</span>
+    </button>
+  </div>
   <div id="output-popover" popover="auto" class="output-popover" aria-label="Audio output routing"></div>
   <div id="profile-popover" popover="auto" class="profile-popover" aria-label="DJ Profile and Cloud Sync"></div>
   <dialog id="crate-dialog" class="crate-dialog" aria-label="SoundHub Crate and Local Loader"></dialog>
+  <dialog id="privacy-dialog" class="crate-dialog privacy-dialog" aria-labelledby="privacy-dialog-title">
+    <div class="crate-dialog-inner">
+      <div class="crate-dialog-head">
+        <h2 id="privacy-dialog-title" class="panel-card-title">Privacy &amp; Data</h2>
+        <form method="dialog">
+          <button type="submit" class="btn btn-ghost btn-sm" aria-label="Close privacy note">
+            <span class="btn-icon" data-icon="close" aria-hidden="true"></span>
+          </button>
+        </form>
+      </div>
+      <div class="crate-dialog-body">
+        <p class="privacy-lead">DJayJay SoundHub keeps your audio files on your device and isolates signed-in DJ profiles.</p>
+        <ul class="privacy-list">
+          <li><strong>Zero-upload local audio:</strong> Local audio files and folders stay strictly in your browser via Web Audio API and local IndexedDB cache. Nothing is uploaded to the server.</li>
+          <li><strong>Google Sign-In and Demo mode:</strong> Mix immediately in Demo mode using built-in Web Audio tracks. Signing in with Google (OAuth 2.0 PKCE or Cloud IAP) sets an HttpOnly, SameSite=Lax, AES-256-GCM encrypted session cookie (<code>djayjay_session</code>).</li>
+          <li><strong>Isolated DJ profiles:</strong> When signed in on hosted deployments, your preferences, saved crates, hot cues, and MIDI mappings live under your private <code>djayjay_users/{uid}</code> Firestore document (or local SQLite when self-hosted). Export JSON or reset anytime in your profile menu.</li>
+          <li><strong>Essential and opt-out analytics:</strong> Hosted <code>*.netdev.be</code> instances run minimal GA4 estate analytics (zero ads, zero PII) that you can decline anytime via <strong>Cookies</strong>. Local and self-hosted deployments send zero telemetry.</li>
+        </ul>
+        <div class="privacy-dialog-actions">
+          <button type="button" id="privacy-cookies-btn" class="btn btn-secondary btn-sm">Cookie settings</button>
+          <form method="dialog">
+            <button type="submit" class="btn btn-primary btn-sm">Got it</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </dialog>
   <div id="drop-overlay" class="drop-overlay" hidden>
     <div class="drop-overlay-card">
       <h2 class="panel-card-title">Drop audio files to load into DJayJay SoundHub</h2>

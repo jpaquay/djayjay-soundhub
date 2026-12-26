@@ -26,6 +26,7 @@ const SHELL_ASSETS = [
   './js/midi-controller.js',
   './js/wake-lock.js',
   './js/media-session.js',
+  './js/nd-analytics.js',
   './js/auth.js',
   './js/profile-sync.js',
   './js/output-popover.js',

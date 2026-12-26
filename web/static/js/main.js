@@ -47,7 +47,11 @@ function hydrateStaticIcons() {
   for (const el of document.querySelectorAll('[data-icon]')) {
     const name = el.getAttribute('data-icon');
     if (!name) continue;
-    const size = el.classList.contains('brand-mark') ? 20 : 16;
+    const size = el.classList.contains('brand-mark')
+      ? 20
+      : el.classList.contains('footer-icon')
+        ? 14
+        : 16;
     clear(el);
     el.appendChild(icon(name, size));
   }
@@ -390,6 +394,13 @@ function syncThemeSwitcher() {
     btn.classList.toggle('active', active);
     btn.setAttribute('aria-pressed', active ? 'true' : 'false');
   }
+  const triggerIcon = document.getElementById('theme-toggle-icon');
+  if (triggerIcon) {
+    const iconName = theme === 'oled' ? 'moon' : theme === 'daylight' ? 'sun' : 'layers';
+    triggerIcon.setAttribute('data-icon', iconName);
+    clear(triggerIcon);
+    triggerIcon.appendChild(icon(iconName, 16));
+  }
 }
 
 async function panicMuteAll() {
@@ -516,15 +527,21 @@ function wireGlobalShortcuts() {
     }
 
     const popover = document.getElementById('output-popover');
+    const themePopover = document.getElementById('theme-popover');
+    const profilePopover = document.getElementById('profile-popover');
     const dialog = document.getElementById('crate-dialog');
+    const privacyDialog = document.getElementById('privacy-dialog');
 
     if (ev.key === 'Escape') {
       if (popover && popover.matches(':popover-open')) popover.hidePopover();
+      if (themePopover && themePopover.matches(':popover-open')) themePopover.hidePopover();
+      if (profilePopover && profilePopover.matches(':popover-open')) profilePopover.hidePopover();
       if (dialog && dialog.open) dialog.close();
+      if (privacyDialog && privacyDialog.open) privacyDialog.close();
       return;
     }
 
-    if (dialog?.open) return;
+    if (dialog?.open || privacyDialog?.open) return;
 
     const tag = ev.target instanceof Element ? ev.target.tagName : '';
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -680,9 +697,50 @@ function init() {
   for (const btn of document.querySelectorAll('button[data-theme-pick]')) {
     btn.addEventListener('click', () => {
       actions.setTheme(btn.dataset.themePick);
+      const themePop = document.getElementById('theme-popover');
+      if (themePop?.matches?.(':popover-open')) {
+        themePop.hidePopover?.();
+      }
     });
   }
   syncThemeSwitcher();
+
+  const privacyDialog = document.getElementById('privacy-dialog');
+  const openPrivacyModal = () => {
+    if (outputPopover?.matches?.(':popover-open')) outputPopover.hidePopover?.();
+    if (privacyDialog && !privacyDialog.open) {
+      privacyDialog.showModal?.();
+    }
+  };
+  document.getElementById('privacy-open-btn')?.addEventListener('click', openPrivacyModal);
+  privacyDialog?.addEventListener('click', (ev) => {
+    if (ev.target === privacyDialog) {
+      privacyDialog.close?.();
+    }
+  });
+  document.getElementById('privacy-cookies-btn')?.addEventListener('click', () => {
+    if (privacyDialog?.open) privacyDialog.close?.();
+    if (window.__ndAnalyticsActive) {
+      document.querySelector('footer.app-footer [data-nd-consent]')?.click();
+    } else {
+      actions.pushToast('Analytics disabled on local or self-hosted origins (zero telemetry sent).', 'info');
+    }
+  });
+  document.addEventListener('click', (ev) => {
+    const target = ev.target instanceof Element ? ev.target : null;
+    if (!target) return;
+    if (target.closest('[data-open-privacy]')) {
+      openPrivacyModal();
+      return;
+    }
+    const consentBtn = target.closest('[data-nd-consent]');
+    if (consentBtn) {
+      if (outputPopover?.matches?.(':popover-open')) outputPopover.hidePopover?.();
+      if (!window.__ndAnalyticsActive) {
+        actions.pushToast('Analytics disabled on local or self-hosted origins (zero telemetry sent).', 'info');
+      }
+    }
+  });
 
   wireDragAndDrop();
   wireGlobalShortcuts();

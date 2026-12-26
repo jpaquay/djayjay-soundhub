@@ -677,6 +677,50 @@ function buildPopoverScaffold() {
     castSection,
   ]);
 
+  const ossFooter = h('div', { class: 'popover-oss-footer', 'aria-label': 'Project and privacy links' }, [
+    h(
+      'a',
+      {
+        href: 'https://github.com/jpaquay/djayjay-soundhub',
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        class: 'footer-link',
+      },
+      [icon('github', 14), h('span', null, 'GitHub')],
+    ),
+    h('span', { class: 'footer-sep', 'aria-hidden': 'true' }, '\u00b7'),
+    h(
+      'a',
+      {
+        href: 'https://web3.netdev.be/',
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        class: 'footer-link',
+      },
+      [h('span', null, 'web3.netdev.be')],
+    ),
+    h('span', { class: 'footer-sep', 'aria-hidden': 'true' }, '\u00b7'),
+    h(
+      'button',
+      {
+        type: 'button',
+        class: 'footer-link footer-action-btn',
+        'data-open-privacy': '1',
+      },
+      [icon('lock', 14), h('span', null, 'Privacy')],
+    ),
+    h('span', { class: 'footer-sep', 'aria-hidden': 'true' }, '\u00b7'),
+    h(
+      'button',
+      {
+        type: 'button',
+        class: 'footer-link footer-action-btn',
+        'data-nd-consent': '',
+      },
+      [icon('shield', 14), h('span', null, 'Cookies')],
+    ),
+  ]);
+
   layoutRefs = {
     stopHardwareBtn,
     monitorBadge,
@@ -699,7 +743,7 @@ function buildPopoverScaffold() {
     castList,
   };
 
-  mount(popoverRoot, header, statusBar, warningBox, radioGroup);
+  mount(popoverRoot, header, statusBar, warningBox, radioGroup, ossFooter);
 }
 
 function syncHeaderOutputButton(st) {

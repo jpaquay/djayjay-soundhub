@@ -388,7 +388,7 @@ export function renderProfilePopover(force = false) {
 }
 
 /**
- * Render the compact header auth control (Google Sign-In / Profile Popover Button / Demo mode).
+ * Render the compact header auth control (Sign in pill or profile monogram trigger).
  */
 export function renderAuthBadge(container, appCtx) {
   if (!container) return;
@@ -397,9 +397,6 @@ export function renderAuthBadge(container, appCtx) {
   clear(container);
 
   if (auth.mode === 'none' || !auth.mode) {
-    if (auth.allowPublicDemo) {
-      container.appendChild(h('span', { class: 'badge badge-info auth-demo-badge' }, 'Demo mode'));
-    }
     renderProfilePopover();
     return;
   }
@@ -415,7 +412,7 @@ export function renderAuthBadge(container, appCtx) {
         'button',
         {
           type: 'button',
-          class: 'btn btn-secondary btn-sm btn-header auth-profile-btn',
+          class: 'btn btn-header btn-header-quiet auth-profile-btn',
           popoverTarget: 'profile-popover',
           'aria-haspopup': 'dialog',
           'aria-controls': 'profile-popover',
@@ -435,32 +432,20 @@ export function renderAuthBadge(container, appCtx) {
   const oauthConfigured = Boolean(auth.oauthConfigured ?? ((auth.mode === 'google-oauth' || auth.mode === 'iap-oauth') && auth.configured));
   if (oauthConfigured && !auth.authenticated) {
     mount(container, [
-      auth.allowPublicDemo ? h('span', { class: 'badge badge-info auth-demo-badge' }, 'Demo mode') : null,
       h(
         'a',
         {
           href: resolveApiUrl('auth/login'),
-          class: 'btn btn-primary btn-sm btn-header',
-          title: 'Sign in with Google to save your DJ profile and crates',
+          class: 'btn btn-primary btn-sm btn-header btn-header-signin',
+          title: 'Demo mode active. Sign in with Google to save your DJ profile and crates',
           'aria-label': 'Sign in with Google',
         },
-        [icon('logIn', 15), h('span', { class: 'btn-label' }, 'Sign in with Google')],
+        [icon('logIn', 15), h('span', { class: 'btn-label' }, 'Sign in')],
       ),
     ]);
     renderProfilePopover();
     return;
   }
 
-  if (auth.lanPlayback) {
-    container.appendChild(
-      h('span', { class: 'badge badge-live', title: 'Trusted local network playback control enabled' }, 'LAN Booth'),
-    );
-    renderProfilePopover();
-    return;
-  }
-
-  if (auth.allowPublicDemo) {
-    container.appendChild(h('span', { class: 'badge badge-info auth-demo-badge' }, 'Read-only demo'));
-  }
   renderProfilePopover();
 }

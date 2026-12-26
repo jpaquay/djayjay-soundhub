@@ -70,6 +70,51 @@ func TestSecurityHeadersAndWriteJSONError(t *testing.T) {
 	}
 }
 
+func TestAnalyticsEstateHostAndScopedCSP(t *testing.T) {
+	positive := []string{
+		"https://dj.netdev.be",
+		"djay.netdev.be:443",
+		"netdev.be",
+		"jerome.paquay.org",
+	}
+	for _, host := range positive {
+		if !IsAnalyticsEstateHost(host) {
+			t.Fatalf("IsAnalyticsEstateHost(%q) = false, want true", host)
+		}
+	}
+
+	negative := []string{
+		"",
+		"localhost:8888",
+		"127.0.0.1:8888",
+		"evil-netdev.be",
+		"example.com",
+	}
+	for _, host := range negative {
+		if IsAnalyticsEstateHost(host) {
+			t.Fatalf("IsAnalyticsEstateHost(%q) = true, want false", host)
+		}
+	}
+
+	mw := SecurityHeadersMiddlewareWithOptions(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}), false, false)
+
+	estateReq := httptest.NewRequest(http.MethodGet, "https://dj.netdev.be/", nil)
+	estateRec := httptest.NewRecorder()
+	mw.ServeHTTP(estateRec, estateReq)
+	if got := estateRec.Header().Get("Content-Security-Policy"); got != CSPPolicyAnalytics {
+		t.Fatalf("estate CSP = %q, want %q", got, CSPPolicyAnalytics)
+	}
+
+	localReq := httptest.NewRequest(http.MethodGet, "http://localhost:8888/", nil)
+	localRec := httptest.NewRecorder()
+	mw.ServeHTTP(localRec, localReq)
+	if got := localRec.Header().Get("Content-Security-Policy"); got != CSPPolicy {
+		t.Fatalf("local CSP = %q, want %q", got, CSPPolicy)
+	}
+}
+
 func TestCSRFMiddleware(t *testing.T) {
 	_, proxyNet, _ := net.ParseCIDR("127.0.0.1/32")
 	mw := CSRFMiddleware([]*net.IPNet{proxyNet})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

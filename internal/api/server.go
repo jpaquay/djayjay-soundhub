@@ -276,7 +276,8 @@ func (s *Server) buildHandler() http.Handler {
 	h = s.basePathMiddleware(h)
 
 	isHTTPS := strings.HasPrefix(strings.ToLower(s.cfg.PublicBaseURL), "https://")
-	h = security.SecurityHeadersMiddleware(h, isHTTPS)
+	allowAnalytics := security.IsAnalyticsEstateHost(s.cfg.PublicBaseURL)
+	h = security.SecurityHeadersMiddlewareWithOptions(h, isHTTPS, allowAnalytics)
 	return h
 }
 
