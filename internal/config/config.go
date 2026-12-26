@@ -53,6 +53,7 @@ type Config struct {
 	AuthToken           string
 	SessionSecret       string
 	AllowPublicDemo     bool
+	AllowLANPlayback    bool
 	GoogleClientID      string
 	GoogleClientSecret  string
 	GoogleRedirectURL   string
@@ -196,6 +197,9 @@ func applyEnv(cfg *Config) {
 	if v, ok := os.LookupEnv("DJAYJAY_ALLOW_PUBLIC_DEMO"); ok {
 		cfg.AllowPublicDemo = parseBoolStr(v)
 	}
+	if v, ok := os.LookupEnv("DJAYJAY_ALLOW_LAN_PLAYBACK"); ok {
+		cfg.AllowLANPlayback = parseBoolStr(v)
+	}
 
 	if v := env("DJAYJAY_GOOGLE_CLIENT_ID"); v != "" {
 		cfg.GoogleClientID = v
@@ -306,6 +310,7 @@ func applyFlags(cfg *Config, args []string) error {
 	fs.StringVar(&cfg.AuthToken, "auth-token", cfg.AuthToken, "bearer auth token")
 	fs.StringVar(&cfg.SessionSecret, "session-secret", cfg.SessionSecret, "session secret")
 	fs.BoolVar(&cfg.AllowPublicDemo, "allow-public-demo", cfg.AllowPublicDemo, "allow read-only public demo mode")
+	fs.BoolVar(&cfg.AllowLANPlayback, "allow-lan-playback", cfg.AllowLANPlayback, "allow LAN/Tailnet clients to control playback/outputs without admin auth (local mode only)")
 	fs.StringVar(&cfg.GoogleClientID, "google-client-id", cfg.GoogleClientID, "Google OAuth client ID")
 	fs.StringVar(&cfg.GoogleClientSecret, "google-client-secret", cfg.GoogleClientSecret, "Google OAuth client secret")
 	fs.StringVar(&cfg.GoogleRedirectURL, "google-redirect-url", cfg.GoogleRedirectURL, "Google OAuth redirect URL")
@@ -424,6 +429,10 @@ func (c *Config) Validate() error {
 		}
 	default:
 		return fmt.Errorf("invalid auth_mode %q", c.AuthMode)
+	}
+
+	if c.AllowLANPlayback && c.Mode == "cloud" {
+		return errors.New("allow_lan_playback cannot be enabled in cloud mode")
 	}
 
 	if _, err := ParseCIDRs(c.TrustedProxyCIDRs); err != nil {

@@ -226,17 +226,18 @@ func (s *Server) buildHandler() http.Handler {
 	// Server-admin mutation endpoints (RequireMutation)
 	mux.Handle("POST /api/library/scan", s.auth.RequireMutation(http.HandlerFunc(s.handleLibraryScan)))
 
-	mux.Handle("POST /api/outputs/select", s.auth.RequireMutation(http.HandlerFunc(s.handleOutputsSelect)))
-	mux.Handle("POST /api/outputs/stop", s.auth.RequireMutation(http.HandlerFunc(s.handleOutputsStop)))
-	mux.Handle("POST /api/outputs/volume", s.auth.RequireMutation(http.HandlerFunc(s.handleOutputsVolume)))
-	mux.Handle("POST /api/outputs/sonos/group", s.auth.RequireMutation(http.HandlerFunc(s.handleOutputsSonosGroup)))
+	// Playback/output mutation endpoints (RequirePlaybackMutation: admin or local LAN/Tailnet when enabled)
+	mux.Handle("POST /api/outputs/select", s.auth.RequirePlaybackMutation(http.HandlerFunc(s.handleOutputsSelect)))
+	mux.Handle("POST /api/outputs/stop", s.auth.RequirePlaybackMutation(http.HandlerFunc(s.handleOutputsStop)))
+	mux.Handle("POST /api/outputs/volume", s.auth.RequirePlaybackMutation(http.HandlerFunc(s.handleOutputsVolume)))
+	mux.Handle("POST /api/outputs/sonos/group", s.auth.RequirePlaybackMutation(http.HandlerFunc(s.handleOutputsSonosGroup)))
 
-	mux.Handle("POST /api/stream/token", s.auth.RequireMutation(http.HandlerFunc(s.handleCreateStreamToken)))
-	mux.Handle("DELETE /api/stream/token/{token}", s.auth.RequireMutation(http.HandlerFunc(s.handleDeleteStreamToken)))
+	mux.Handle("POST /api/stream/token", s.auth.RequirePlaybackMutation(http.HandlerFunc(s.handleCreateStreamToken)))
+	mux.Handle("DELETE /api/stream/token/{token}", s.auth.RequirePlaybackMutation(http.HandlerFunc(s.handleDeleteStreamToken)))
 
-	mux.Handle("POST /api/relay/start", s.auth.RequireMutation(http.HandlerFunc(s.handleRelayStart)))
-	mux.Handle("POST /api/relay/{sid}/chunk", s.auth.RequireMutation(http.HandlerFunc(s.handleRelayChunk)))
-	mux.Handle("POST /api/relay/{sid}/stop", s.auth.RequireMutation(http.HandlerFunc(s.handleRelayStop)))
+	mux.Handle("POST /api/relay/start", s.auth.RequirePlaybackMutation(http.HandlerFunc(s.handleRelayStart)))
+	mux.Handle("POST /api/relay/{sid}/chunk", s.auth.RequirePlaybackMutation(http.HandlerFunc(s.handleRelayChunk)))
+	mux.Handle("POST /api/relay/{sid}/stop", s.auth.RequirePlaybackMutation(http.HandlerFunc(s.handleRelayStop)))
 
 	// Fallback: JSON 404 for unknown /api/* or /auth/* paths, static embedded assets otherwise.
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

@@ -714,3 +714,112 @@ func TestRequireUserMutationAndAdminSplit(t *testing.T) {
 		t.Fatal("expected IsAdmin=false when AllowPublicDemo=true and AdminEmails empty")
 	}
 }
+
+func TestRequirePlaybackMutationLANBoundary(t *testing.T) {
+	a, err := NewAuthenticator(&config.Config{
+		Mode:              "local",
+		ListenAddr:        ":8888",
+		AuthMode:          "tailscale",
+		AllowPublicDemo:   true,
+		AllowLANPlayback:  true,
+		TrustedProxyCIDRs: []string{"10.42.0.0/16", "127.0.0.1/32"},
+		LANAllowedCIDRs:   []string{"192.168.86.0/24", "100.64.0.0/10", "127.0.0.1/32"},
+		AllowedEmails:     []string{"owner@example.com"},
+		DisableFFmpeg:     true,
+	})
+	if err != nil {
+		t.Fatalf("NewAuthenticator = %v", err)
+	}
+
+	mux := http.NewServeMux()
+	a.RegisterRoutes(mux)
+	mux.Handle("POST /api/outputs/volume", a.RequirePlaybackMutation(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p, ok := PrincipalFromContext(r.Context())
+		if !ok || p == nil {
+			t.Fatal("expected principal in context")
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"auth_method": p.AuthMethod, "is_admin": p.IsAdmin})
+	})))
+	mux.Handle("POST /api/library/scan", a.RequireMutation(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})))
+
+	// 1. Non-Tailscale LAN client via trusted proxy: playback allowed (IsAdmin=false), admin scan blocked (401).
+	reqLAN := httptest.NewRequest(http.MethodPost, "/api/outputs/volume", nil)
+	reqLAN.RemoteAddr = "10.42.0.5:41234"
+	reqLAN.Header.Set("X-Forwarded-For", "192.168.86.42")
+	recLAN := httptest.NewRecorder()
+	mux.ServeHTTP(recLAN, reqLAN)
+	if recLAN.Code != http.StatusOK {
+		t.Fatalf("LAN playback = %d, want 200", recLAN.Code)
+	}
+	var lanBody struct {
+		AuthMethod string `json:"auth_method"`
+		IsAdmin    bool   `json:"is_admin"`
+	}
+	_ = json.NewDecoder(recLAN.Body).Decode(&lanBody)
+	if lanBody.AuthMethod != "lan" || lanBody.IsAdmin {
+		t.Fatalf("unexpected LAN principal: %+v", lanBody)
+	}
+
+	reqLANScan := httptest.NewRequest(http.MethodPost, "/api/library/scan", nil)
+	reqLANScan.RemoteAddr = "10.42.0.5:41234"
+	reqLANScan.Header.Set("X-Forwarded-For", "192.168.86.42")
+	recLANScan := httptest.NewRecorder()
+	mux.ServeHTTP(recLANScan, reqLANScan)
+	if recLANScan.Code != http.StatusUnauthorized {
+		t.Fatalf("LAN admin scan = %d, want 401", recLANScan.Code)
+	}
+
+	// 2. Public client via trusted proxy: playback blocked (401).
+	reqPub := httptest.NewRequest(http.MethodPost, "/api/outputs/volume", nil)
+	reqPub.RemoteAddr = "10.42.0.5:41234"
+	reqPub.Header.Set("X-Forwarded-For", "203.0.113.10")
+	recPub := httptest.NewRecorder()
+	mux.ServeHTTP(recPub, reqPub)
+	if recPub.Code != http.StatusUnauthorized {
+		t.Fatalf("public IP playback = %d, want 401", recPub.Code)
+	}
+
+	// 3. Explicitly denied Tailscale identity on LAN: still blocked (403).
+	reqDenied := httptest.NewRequest(http.MethodPost, "/api/outputs/volume", nil)
+	reqDenied.RemoteAddr = "10.42.0.5:41234"
+	reqDenied.Header.Set("X-Forwarded-For", "192.168.86.42")
+	reqDenied.Header.Set("Tailscale-User-Login", "stranger@denied.test")
+	recDenied := httptest.NewRecorder()
+	mux.ServeHTTP(recDenied, reqDenied)
+	if recDenied.Code != http.StatusForbidden {
+		t.Fatalf("denied Tailscale user on LAN = %d, want 403", recDenied.Code)
+	}
+
+	// 4. Direct untrusted remote addr spoofing X-Forwarded-For: blocked (401).
+	reqSpoof := httptest.NewRequest(http.MethodPost, "/api/outputs/volume", nil)
+	reqSpoof.RemoteAddr = "198.51.100.20:41234"
+	reqSpoof.Header.Set("X-Forwarded-For", "192.168.86.42")
+	recSpoof := httptest.NewRecorder()
+	mux.ServeHTTP(recSpoof, reqSpoof)
+	if recSpoof.Code != http.StatusUnauthorized {
+		t.Fatalf("spoofed XFF from untrusted remote = %d, want 401", recSpoof.Code)
+	}
+
+	// 5. Cloud mode ignores AllowLANPlayback even if struct constructed directly.
+	aCloud, err := NewAuthenticator(&config.Config{
+		Mode:              "cloud",
+		ListenAddr:        ":8080",
+		AuthMode:          "tailscale",
+		AllowLANPlayback:  true,
+		TrustedProxyCIDRs: []string{"10.42.0.0/16"},
+		LANAllowedCIDRs:   []string{"192.168.86.0/24"},
+		DisableFFmpeg:     true,
+	})
+	if err != nil {
+		t.Fatalf("NewAuthenticator(cloud) = %v", err)
+	}
+	recCloud := httptest.NewRecorder()
+	aCloud.RequirePlaybackMutation(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Fatal("cloud mode must never bypass auth via AllowLANPlayback")
+	})).ServeHTTP(recCloud, reqLAN)
+	if recCloud.Code != http.StatusUnauthorized {
+		t.Fatalf("cloud mode LAN playback = %d, want 401", recCloud.Code)
+	}
+}

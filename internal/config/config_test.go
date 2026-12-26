@@ -182,6 +182,30 @@ func TestValidateFailClosedNonLoopbackAndAuth(t *testing.T) {
 			},
 			wantErr: true,
 		},
+		{
+			name: "allow_lan_playback_rejected_in_cloud_mode",
+			cfg: Config{
+				Mode:             "cloud",
+				ListenAddr:       ":8080",
+				AuthMode:         "token",
+				AuthToken:        "0123456789abcdef",
+				AllowLANPlayback: true,
+				DisableFFmpeg:    true,
+			},
+			wantErr: true,
+		},
+		{
+			name: "allow_lan_playback_allowed_in_local_mode",
+			cfg: Config{
+				Mode:              "local",
+				ListenAddr:        ":8888",
+				AuthMode:          "tailscale",
+				TrustedProxyCIDRs: []string{"127.0.0.1/32"},
+				AllowLANPlayback:  true,
+				DisableFFmpeg:     true,
+			},
+			wantErr: false,
+		},
 	}
 
 	for _, tc := range tests {

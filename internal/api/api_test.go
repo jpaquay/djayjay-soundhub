@@ -1230,3 +1230,79 @@ func TestSecurityTxtAndCloudRunUserVsAdminAuth(t *testing.T) {
 		t.Fatalf("admin POST /api/library/scan = %d, want 200", resAdminScan.StatusCode)
 	}
 }
+
+func TestLANPlaybackRouteWiringAndCSRFFailClosed(t *testing.T) {
+	env := newTestEnv(t, func(cfg *config.Config) {
+		cfg.Mode = "local"
+		cfg.ListenAddr = ":8888"
+		cfg.AuthMode = "tailscale"
+		cfg.AllowPublicDemo = true
+		cfg.AllowLANPlayback = true
+		cfg.TrustedProxyCIDRs = []string{"10.42.0.0/16", "127.0.0.1/32"}
+		cfg.LANAllowedCIDRs = []string{"192.168.86.0/24", "100.64.0.0/10", "127.0.0.1/32"}
+		cfg.AllowedEmails = []string{"owner@example.com"}
+	})
+
+	// 1. Same-origin LAN client can POST /api/outputs/select (browser -> 200).
+	reqSelect := httptest.NewRequest(http.MethodPost, "/api/outputs/select", strings.NewReader(`{"family":"browser"}`))
+	reqSelect.RemoteAddr = "10.42.0.9:50001"
+	reqSelect.Host = "home.alex"
+	reqSelect.Header.Set("Content-Type", "application/json")
+	reqSelect.Header.Set("X-Forwarded-For", "192.168.86.50")
+	reqSelect.Header.Set("Origin", "http://home.alex")
+	reqSelect.Header.Set("Sec-Fetch-Site", "same-origin")
+	recSelect := httptest.NewRecorder()
+	env.srv.Handler().ServeHTTP(recSelect, reqSelect)
+	if recSelect.Code != http.StatusOK {
+		t.Fatalf("LAN POST /api/outputs/select = %d body=%s, want 200", recSelect.Code, recSelect.Body.String())
+	}
+
+	// 2. Cross-site LAN client blocked by CSRF (403).
+	reqCSRF := httptest.NewRequest(http.MethodPost, "/api/outputs/select", strings.NewReader(`{"family":"browser"}`))
+	reqCSRF.RemoteAddr = "10.42.0.9:50001"
+	reqCSRF.Host = "home.alex"
+	reqCSRF.Header.Set("Content-Type", "application/json")
+	reqCSRF.Header.Set("X-Forwarded-For", "192.168.86.50")
+	reqCSRF.Header.Set("Origin", "https://evil.example")
+	reqCSRF.Header.Set("Sec-Fetch-Site", "cross-site")
+	recCSRF := httptest.NewRecorder()
+	env.srv.Handler().ServeHTTP(recCSRF, reqCSRF)
+	if recCSRF.Code != http.StatusForbidden {
+		t.Fatalf("cross-site LAN playback = %d, want 403", recCSRF.Code)
+	}
+
+	// 3. Public IP blocked on /api/outputs/volume (401).
+	reqPubVol := httptest.NewRequest(http.MethodPost, "/api/outputs/volume", strings.NewReader(`{"target_id":"sonos:x","volume_pct":20}`))
+	reqPubVol.RemoteAddr = "10.42.0.9:50001"
+	reqPubVol.Host = "home.alex"
+	reqPubVol.Header.Set("Content-Type", "application/json")
+	reqPubVol.Header.Set("X-Forwarded-For", "203.0.113.55")
+	recPubVol := httptest.NewRecorder()
+	env.srv.Handler().ServeHTTP(recPubVol, reqPubVol)
+	if recPubVol.Code != http.StatusUnauthorized {
+		t.Fatalf("public IP POST /api/outputs/volume = %d, want 401", recPubVol.Code)
+	}
+
+	// 4. Unauthenticated LAN client still blocked on admin POST /api/library/scan (401).
+	reqScan := httptest.NewRequest(http.MethodPost, "/api/library/scan", strings.NewReader(`{}`))
+	reqScan.RemoteAddr = "10.42.0.9:50001"
+	reqScan.Host = "home.alex"
+	reqScan.Header.Set("Content-Type", "application/json")
+	reqScan.Header.Set("X-Forwarded-For", "192.168.86.50")
+	recScan := httptest.NewRecorder()
+	env.srv.Handler().ServeHTTP(recScan, reqScan)
+	if recScan.Code != http.StatusUnauthorized {
+		t.Fatalf("LAN POST /api/library/scan = %d, want 401", recScan.Code)
+	}
+
+	// 5. /api/capabilities reports allow_lan_playback=true.
+	recCap := httptest.NewRecorder()
+	env.srv.Handler().ServeHTTP(recCap, httptest.NewRequest(http.MethodGet, "/api/capabilities", nil))
+	var capBody struct {
+		AllowLANPlayback bool `json:"allow_lan_playback"`
+	}
+	_ = json.NewDecoder(recCap.Body).Decode(&capBody)
+	if !capBody.AllowLANPlayback {
+		t.Fatalf("expected allow_lan_playback=true in /api/capabilities")
+	}
+}

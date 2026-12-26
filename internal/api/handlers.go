@@ -64,6 +64,7 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 		"mode":                s.cfg.Mode,
 		"asset_version":       s.static.BootVersion(),
 		"allow_public_demo":   s.cfg.AllowPublicDemo,
+		"allow_lan_playback":  s.cfg.AllowLANPlayback && s.cfg.Mode != "cloud",
 		"local_library":       caps.Local,
 		"gcs_library":         caps.GCS,
 		"transcode_available": caps.Transcode,
@@ -86,9 +87,10 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 			"events":         []string{"status", "scan", "outputs", "relay", "cache", "error"},
 		},
 		"security": map[string]any{
-			"auth_mode":         s.auth.Mode(),
-			"allow_public_demo": s.cfg.AllowPublicDemo,
-			"csp_strict":        true,
+			"auth_mode":          s.auth.Mode(),
+			"allow_public_demo":  s.cfg.AllowPublicDemo,
+			"allow_lan_playback": s.cfg.AllowLANPlayback && s.cfg.Mode != "cloud",
+			"csp_strict":         true,
 		},
 		"principal": p,
 	})

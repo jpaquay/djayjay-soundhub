@@ -27,6 +27,7 @@ type Authenticator interface {
 	Authenticate(r *http.Request) (*Principal, bool)
 	RequireAuth(next http.Handler) http.Handler
 	RequireUserMutation(next http.Handler) http.Handler
+	RequirePlaybackMutation(next http.Handler) http.Handler
 	RequireMutation(next http.Handler) http.Handler
 	RegisterRoutes(mux *http.ServeMux)
 }
@@ -274,8 +275,66 @@ func (a *authenticator) RequireUserMutation(next http.Handler) http.Handler {
 	})
 }
 
-// RequireMutation protects server-admin state-changing endpoints (library scan, output routing,
-// stream tokens, relay). Requires p.IsAdmin == true; returns 403 for authenticated non-admin
+// RequirePlaybackMutation protects playback/output routing endpoints (select, stop, volume,
+// Sonos grouping, stream tokens, live relay). Allows authenticated admins, or — when
+// DJAYJAY_ALLOW_LAN_PLAYBACK=true in non-cloud mode — trusted-proxy LAN/Tailnet callers
+// (paired with server-level CSRF same-origin enforcement). Never grants admin privileges and
+// fails closed (401/403) for public IPs, explicitly denied identities, or cloud mode.
+func (a *authenticator) RequirePlaybackMutation(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p, ok := a.Authenticate(r)
+		if ok && p != nil && p.AuthMethod != "demo" && strings.TrimSpace(p.Subject) != "" {
+			if p.IsAdmin || a.allowLANPlayback(r) {
+				next.ServeHTTP(w, r.WithContext(ContextWithPrincipal(r.Context(), p)))
+				return
+			}
+			security.WriteJSONError(w, http.StatusForbidden, "admin privileges required")
+			return
+		}
+
+		// Respect explicit allowlist denials from IAP or Tailscale even on LAN.
+		if a.mode == "iap" {
+			if _, err := a.iap.VerifyRequest(r.Context(), r); errors.Is(err, ErrIAPUnauthorized) {
+				security.WriteJSONError(w, http.StatusForbidden, "forbidden")
+				return
+			}
+		}
+		if a.mode == "tailscale" {
+			if _, denied := a.authenticateTailscale(r); denied {
+				security.WriteJSONError(w, http.StatusForbidden, "forbidden")
+				return
+			}
+		}
+
+		if a.allowLANPlayback(r) {
+			lanPrincipal := &Principal{
+				Subject:    "lan-booth",
+				Name:       "LAN Booth",
+				AuthMethod: "lan",
+				IsAdmin:    false,
+			}
+			next.ServeHTTP(w, r.WithContext(ContextWithPrincipal(r.Context(), lanPrincipal)))
+			return
+		}
+
+		if a.mode == "none" {
+			if a.cfg.AllowPublicDemo {
+				security.WriteJSONError(w, http.StatusForbidden, "public demo mode is read-only")
+				return
+			}
+			security.WriteJSONError(w, http.StatusForbidden, "mutations disabled")
+			return
+		}
+		security.WriteJSONError(w, http.StatusUnauthorized, "authentication required for mutation")
+	})
+}
+
+func (a *authenticator) allowLANPlayback(r *http.Request) bool {
+	return a.cfg.AllowLANPlayback && a.cfg.Mode != "cloud" && a.IsLANOrTailnet(r)
+}
+
+// RequireMutation protects server-admin state-changing endpoints (library scan).
+// Requires p.IsAdmin == true; returns 403 for authenticated non-admin
 // users and 401 for unauthenticated visitors.
 func (a *authenticator) RequireMutation(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -372,14 +431,16 @@ func (a *authenticator) handleMe(w http.ResponseWriter, r *http.Request) {
 	}
 	isAdmin := authenticated && p != nil && p.IsAdmin
 	resp := map[string]any{
-		"authenticated":     authenticated,
-		"mode":              a.mode,
-		"configured":        a.Configured(),
-		"oauth_configured":  a.mode == "google-oauth" && a.Configured(),
-		"is_admin":          isAdmin,
-		"allow_public_demo": a.cfg.AllowPublicDemo,
-		"read_only":         a.cfg.AllowPublicDemo && !authenticated,
-		"network":           a.ClassifyClientNetwork(r),
+		"authenticated":      authenticated,
+		"mode":               a.mode,
+		"configured":         a.Configured(),
+		"oauth_configured":   a.mode == "google-oauth" && a.Configured(),
+		"is_admin":           isAdmin,
+		"allow_public_demo":  a.cfg.AllowPublicDemo,
+		"allow_lan_playback": a.cfg.AllowLANPlayback && a.cfg.Mode != "cloud",
+		"lan_playback":       a.allowLANPlayback(r),
+		"read_only":          a.cfg.AllowPublicDemo && !authenticated,
+		"network":            a.ClassifyClientNetwork(r),
 	}
 	if p != nil {
 		resp["principal"] = p
