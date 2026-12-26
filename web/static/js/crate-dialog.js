@@ -388,6 +388,26 @@ function buildDialog() {
     [icon('upload', 14), 'Pick Files'],
   );
 
+  const reconnectBtn = h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn btn-secondary btn-sm hidden',
+      onClick: () => appCtx?.reconnectSavedFolder?.().then(() => runSearch()),
+    },
+    [icon('refresh', 14), 'Reconnect Folder'],
+  );
+
+  const clearLocalBtn = h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn btn-ghost btn-sm hidden',
+      onClick: () => appCtx?.clearLocalLibrary?.().then(() => runSearch()),
+    },
+    'Clear Local',
+  );
+
   const demoMixBtn = h(
     'button',
     {
@@ -448,11 +468,11 @@ function buildDialog() {
       h('div', { class: 'crate-dialog-body' }, [
         searchInput,
         h('div', { class: 'toolbar' }, [chipsWrap, harmonicBtn]),
-        h('div', { class: 'toolbar' }, [demoMixBtn, localFolderBtn, localFilesBtn, scanBtn]),
+        h('div', { class: 'toolbar' }, [demoMixBtn, localFolderBtn, reconnectBtn, localFilesBtn, clearLocalBtn, scanBtn]),
         h(
           'div',
           { class: 'deck-track-artist' },
-          'Shortcuts: Up/Down select, Enter or 1 load Deck A, 2 load Deck B, Esc close.',
+          'Shortcuts: Up/Down select, Enter or 1 load Deck A, 2 load Deck B, Esc close. Local files stay on your device (zero server upload).',
         ),
         resultsList,
       ]),
@@ -463,22 +483,43 @@ function buildDialog() {
     appCtx?.actions?.setCrateOpen(false);
   });
 
-  dom = { searchInput, chipsWrap, harmonicBtn, resultsList };
+  dom = { searchInput, chipsWrap, harmonicBtn, reconnectBtn, clearLocalBtn, resultsList };
   dialogRoot.appendChild(inner);
+}
+
+function syncLocalButtons() {
+  const st = appCtx?.store?.getState();
+  const hasLocal = Array.isArray(st?.localFiles) && st.localFiles.length > 0;
+  const saved = st?.savedLocalFolder;
+  if (dom?.reconnectBtn) {
+    dom.reconnectBtn.classList.toggle('hidden', !saved || hasLocal);
+    if (saved?.name) {
+      dom.reconnectBtn.textContent = `Reconnect ${saved.name}`;
+    }
+  }
+  if (dom?.clearLocalBtn) {
+    dom.clearLocalBtn.classList.toggle('hidden', !hasLocal && !saved);
+  }
 }
 
 export function initCrateDialog(dialogEl, ctx) {
   dialogRoot = dialogEl;
   appCtx = ctx;
   buildDialog();
+  syncLocalButtons();
 }
 
-export function openCrate(initialQuery = '') {
+export function openCrate(initialQuery = '', initialSource = '') {
   if (!dialogRoot) return;
   if (typeof initialQuery === 'string' && initialQuery.length > 0) {
     crateState.query = initialQuery;
     if (dom?.searchInput) dom.searchInput.value = initialQuery;
   }
+  if (typeof initialSource === 'string' && SOURCES.some((s) => s.id === initialSource)) {
+    crateState.source = initialSource;
+    updateSourceChips();
+  }
+  syncLocalButtons();
   appCtx?.actions?.setCrateOpen(true);
   if (!dialogRoot.open) {
     dialogRoot.showModal();

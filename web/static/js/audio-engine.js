@@ -232,8 +232,10 @@ export class AudioEngine {
     this.prevCrossfaderMode = 'smooth';
     this.masterGainValue = 0.85;
     this.monitorMuted = false;
+    this.monitorOverride = false;
     this.autoGainEnabled = true;
     this.autoGainTargetLufs = -14;
+    this.sinkId = this.#readSavedSinkId();
 
     this.decks = {
       A: createInitialDeckState('A'),
@@ -246,9 +248,69 @@ export class AudioEngine {
     this.relaySid = null;
     this.relaySeq = 0;
     this.relayInFlight = false;
+    this.relaySampleRate = 48000;
+    this.relayConsecutiveErrors = 0;
+    this.lastRelayErrToastAt = 0;
 
     this.analyzerWorker = null;
     this.destroyed = false;
+  }
+
+  #readSavedSinkId() {
+    try {
+      return (typeof window !== 'undefined' && window.localStorage?.getItem('djayjay_audio_sink')) || '';
+    } catch {
+      return '';
+    }
+  }
+
+  #saveSinkId(sinkId) {
+    try {
+      if (typeof window === 'undefined' || !window.localStorage) return;
+      if (!sinkId) window.localStorage.removeItem('djayjay_audio_sink');
+      else window.localStorage.setItem('djayjay_audio_sink', String(sinkId));
+    } catch {
+      // ignore storage quota/privacy restrictions
+    }
+  }
+
+  supportsSinkId() {
+    const AudioCtx = typeof window !== 'undefined' ? (window.AudioContext || window.webkitAudioContext) : null;
+    return Boolean(AudioCtx && typeof AudioCtx.prototype?.setSinkId === 'function');
+  }
+
+  getSinkId() {
+    return this.ctx?.sinkId ?? this.sinkId ?? '';
+  }
+
+  async setOutputDevice(sinkId) {
+    const nextId = String(sinkId || '');
+    const ctx = await this.resume();
+    if (typeof ctx.setSinkId !== 'function') {
+      throw new Error('Browser does not support AudioContext.setSinkId');
+    }
+    await ctx.setSinkId(nextId);
+    this.sinkId = nextId;
+    this.#saveSinkId(nextId);
+    return { ok: true, sinkId: nextId };
+  }
+
+  async enumerateOutputDevices() {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) {
+      return [];
+    }
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      return devices
+        .filter((d) => d.kind === 'audiooutput')
+        .map((d, idx) => ({
+          deviceId: d.deviceId,
+          groupId: d.groupId || '',
+          label: d.label || (d.deviceId === 'default' || d.deviceId === '' ? 'System Default Audio' : `Audio Output ${idx + 1}`),
+        }));
+    } catch {
+      return [];
+    }
   }
 
   ensureContext() {
@@ -292,7 +354,7 @@ export class AudioEngine {
     this.masterMeterBuf = new Float32Array(this.masterAnalyser.fftSize);
 
     this.monitorGain = ctx.createGain();
-    this.monitorGain.gain.value = this.monitorMuted ? 0 : 1;
+    this.monitorGain.gain.value = (this.monitorMuted && !this.monitorOverride) ? 0 : 1;
 
     this.pflCueBus = ctx.createGain();
     this.pflCueBus.gain.value = 1;
@@ -309,6 +371,13 @@ export class AudioEngine {
     this.monitorGain.connect(ctx.destination);
     this.pflCueBus.connect(ctx.destination);
     this.silentSink.connect(ctx.destination);
+
+    if (this.sinkId && typeof ctx.setSinkId === 'function') {
+      ctx.setSinkId(this.sinkId).catch(() => {
+        this.sinkId = '';
+        this.#saveSinkId('');
+      });
+    }
 
     for (const id of VALID_DECKS) {
       const deck = this.decks[id];
@@ -1276,8 +1345,18 @@ export class AudioEngine {
 
   setMonitorMuted(muted) {
     this.monitorMuted = Boolean(muted);
+    this.#applyMonitorGain();
+  }
+
+  setMonitorOverride(allowLocal) {
+    this.monitorOverride = Boolean(allowLocal);
+    this.#applyMonitorGain();
+  }
+
+  #applyMonitorGain() {
     if (this.monitorGain && this.ctx) {
-      this.monitorGain.gain.setTargetAtTime(this.monitorMuted ? 0 : 1, this.ctx.currentTime, 0.015);
+      const effectiveMuted = this.monitorMuted && !this.monitorOverride;
+      this.monitorGain.gain.setTargetAtTime(effectiveMuted ? 0 : 1, this.ctx.currentTime, 0.015);
     }
   }
 
@@ -1399,14 +1478,37 @@ export class AudioEngine {
     this.relaySid = String(sessionId);
     this.relaySeq = 0;
     this.relayInFlight = false;
+    this.relaySampleRate = this.ctx?.sampleRate || 48000;
+    this.relayConsecutiveErrors = 0;
+    this.lastRelayErrToastAt = 0;
     this.relayActive = true;
     this.workletNode.port.postMessage({ type: 'active', value: true });
+  }
+
+  getRelayHealth() {
+    return {
+      active: Boolean(this.relayActive && this.relaySid),
+      sessionId: this.relaySid,
+      seq: this.relaySeq,
+      sampleRate: this.relaySampleRate,
+      consecutiveErrors: this.relayConsecutiveErrors,
+    };
+  }
+
+  #emitRelayErrorThrottled(err) {
+    const now = Date.now();
+    if (now - this.lastRelayErrToastAt < 5000) return;
+    this.lastRelayErrToastAt = now;
+    if (typeof this.onRelayError === 'function') {
+      this.onRelayError(err);
+    }
   }
 
   async #postRelayChunk(pcmBuffer, sampleRate, frames) {
     const sid = this.relaySid;
     if (!sid || !this.relayActive) return;
     this.relayInFlight = true;
+    this.relaySampleRate = sampleRate || this.relaySampleRate || 48000;
     const seq = this.relaySeq;
     this.relaySeq += 1;
 
@@ -1422,15 +1524,35 @@ export class AudioEngine {
         },
         body: pcmBuffer,
       });
-      if (!res.ok && (res.status === 404 || res.status === 409 || res.status === 410 || res.status === 403)) {
+      if (res.ok) {
+        this.relayConsecutiveErrors = 0;
+        return;
+      }
+      if (res.status === 404 || res.status === 409 || res.status === 410 || res.status === 403 || res.status === 401) {
         this.stopRelay();
         if (typeof this.onRelayError === 'function') {
           this.onRelayError(new Error(`Relay session closed (HTTP ${res.status})`));
         }
+        return;
+      }
+      this.relayConsecutiveErrors += 1;
+      if (this.relayConsecutiveErrors >= 8) {
+        this.stopRelay();
+        if (typeof this.onRelayError === 'function') {
+          this.onRelayError(new Error(`Relay disconnected after HTTP ${res.status}`));
+        }
+      } else {
+        this.#emitRelayErrorThrottled(new Error(`Relay chunk warning (HTTP ${res.status})`));
       }
     } catch (err) {
-      if (typeof this.onRelayError === 'function') {
-        this.onRelayError(err);
+      this.relayConsecutiveErrors += 1;
+      if (this.relayConsecutiveErrors >= 8) {
+        this.stopRelay();
+        if (typeof this.onRelayError === 'function') {
+          this.onRelayError(new Error('Relay connection lost'));
+        }
+      } else {
+        this.#emitRelayErrorThrottled(err);
       }
     } finally {
       this.relayInFlight = false;

@@ -25,15 +25,17 @@ var (
 // HTTPDoFunc allows unit tests to stub Cast HTTP bridge requests.
 type HTTPDoFunc func(ctx context.Context, method, rawURL string, headers map[string]string, body []byte) (int, []byte, error)
 
-// CastConfig configures the pluggable Cast HTTP bridge client.
+// CastConfig configures the pluggable Cast HTTP discovery bridge + CastV2 control client.
 type CastConfig struct {
 	BridgeURL        string
 	AllowlistIPs     []string
 	RequireAllowlist bool
 	StreamBaseURL    string
+	ControlMode      string // "", "auto", "castv2", "http"
 	Timeout          time.Duration
 	StateTTL         time.Duration
 	HTTPDo           HTTPDoFunc
+	CastDialer       CastDialFunc
 }
 
 // CastDevice describes a Chromecast target returned by the configured Cast bridge.
@@ -48,6 +50,8 @@ type CastDevice struct {
 	State       string `json:"state"`
 	CanWake     bool   `json:"can_wake"`
 	Allowlisted bool   `json:"allowlisted"`
+	VolumePct   *int   `json:"volume_pct,omitempty"`
+	Muted       bool   `json:"muted"`
 }
 
 // CastSnapshot captures Cast availability, devices, and any drift warnings.
@@ -66,10 +70,12 @@ type CastClient struct {
 	allowlist        map[string]struct{}
 	requireAllowlist bool
 	streamBaseURL    string
+	controlMode      string
 	timeout          time.Duration
 	stateTTL         time.Duration
 	httpClient       *http.Client
 	httpDo           HTTPDoFunc
+	castDialer       CastDialFunc
 
 	mu          sync.RWMutex
 	devices     []CastDevice
@@ -127,11 +133,37 @@ func NewCastClient(cfg CastConfig) *CastClient {
 		allowlist:        allowMap,
 		requireAllowlist: cfg.RequireAllowlist,
 		streamBaseURL:    strings.TrimRight(strings.TrimSpace(cfg.StreamBaseURL), "/"),
+		controlMode:      strings.ToLower(strings.TrimSpace(cfg.ControlMode)),
 		timeout:          timeout,
 		stateTTL:         stateTTL,
 		httpClient:       client,
 		httpDo:           cfg.HTTPDo,
+		castDialer:       cfg.CastDialer,
 	}
+}
+
+func (c *CastClient) useCastV2() bool {
+	switch c.controlMode {
+	case "castv2":
+		return true
+	case "http":
+		return false
+	default:
+		// Auto: real CastV2 TLS in production (or when CastDialer is injected),
+		// HTTP bridge playback when an HTTPDo mock is injected without CastDialer.
+		return c.castDialer != nil || c.httpDo == nil
+	}
+}
+
+func (c *CastClient) isOurStreamURI(uri string) bool {
+	u := strings.TrimSpace(uri)
+	if u == "" {
+		return false
+	}
+	if c.streamBaseURL != "" && strings.HasPrefix(u, c.streamBaseURL+"/stream/") {
+		return true
+	}
+	return strings.Contains(u, "/stream/track/") || strings.Contains(u, "/stream/live/")
 }
 
 // Available reports whether a valid CastBridgeURL is configured.
@@ -259,6 +291,25 @@ func (c *CastClient) Refresh(ctx context.Context, force bool) (CastSnapshot, err
 	}
 
 	c.mu.Lock()
+	prevVols := make(map[string]struct {
+		vol   *int
+		muted bool
+	}, len(c.devices))
+	for _, old := range c.devices {
+		prevVols[normCastID(old.ID)] = struct {
+			vol   *int
+			muted bool
+		}{vol: old.VolumePct, muted: old.Muted}
+	}
+	for i := range enriched {
+		if enriched[i].VolumePct == nil {
+			if prev, ok := prevVols[normCastID(enriched[i].ID)]; ok && prev.vol != nil {
+				v := *prev.vol
+				enriched[i].VolumePct = &v
+				enriched[i].Muted = prev.muted
+			}
+		}
+	}
 	c.devices = enriched
 	c.warnings = warnings
 	c.stale = stale
@@ -266,6 +317,29 @@ func (c *CastClient) Refresh(ctx context.Context, force bool) (CastSnapshot, err
 	snap := c.snapshotLocked()
 	c.mu.Unlock()
 	return snap, nil
+}
+
+// Rescan triggers bridge device discovery (when supported) and force-refreshes devices.
+func (c *CastClient) Rescan(ctx context.Context) (CastSnapshot, error) {
+	if !c.available {
+		return CastSnapshot{Available: false, UpdatedAt: time.Now()}, ErrCastUnavailable
+	}
+	_ = c.doJSON(ctx, http.MethodPost, "/api/devices/rescan", map[string]any{}, nil)
+	return c.Refresh(ctx, true)
+}
+
+// Wake wakes a standby Cast target via the bridge after SSRF/allowlist validation.
+func (c *CastClient) Wake(ctx context.Context, deviceID string) error {
+	dev, err := c.resolveAllowedDevice(ctx, deviceID)
+	if err != nil {
+		return err
+	}
+	path := fmt.Sprintf("/api/devices/%s/wake", url.PathEscape(dev.ID))
+	if err := c.doJSON(ctx, http.MethodPost, path, map[string]any{}, nil); err != nil {
+		return err
+	}
+	_, _ = c.Refresh(ctx, true)
+	return nil
 }
 
 func (c *CastClient) snapshotLocked() CastSnapshot {
@@ -338,11 +412,21 @@ func (c *CastClient) resolveAllowedDevice(ctx context.Context, deviceID string) 
 	return dev, nil
 }
 
-// PlayURI instructs the Cast bridge to play uri on deviceID after SSRF/allowlist validation.
+// PlayURI instructs the Cast device (via CastV2 TLS or legacy HTTP bridge) to play uri.
 func (c *CastClient) PlayURI(ctx context.Context, deviceID, uri, mime, title string) error {
 	dev, err := c.resolveAllowedDevice(ctx, deviceID)
 	if err != nil {
 		return err
+	}
+	if c.useCastV2() {
+		if err := c.castV2PlayURI(ctx, dev, uri, mime, title); err != nil {
+			return err
+		}
+		c.mu.Lock()
+		c.activeID = normCastID(dev.ID)
+		c.activeURI = uri
+		c.mu.Unlock()
+		return nil
 	}
 	streamType := "BUFFERED"
 	if strings.Contains(uri, "/stream/live/") {
@@ -368,15 +452,21 @@ func (c *CastClient) PlayURI(ctx context.Context, deviceID, uri, mime, title str
 	return nil
 }
 
-// Stop stops playback on deviceID via the Cast bridge.
+// Stop stops playback on deviceID via CastV2 TLS (protecting foreign media when force=false) or bridge.
 func (c *CastClient) Stop(ctx context.Context, deviceID string, force bool) error {
 	dev, err := c.resolveAllowedDevice(ctx, deviceID)
 	if err != nil {
 		return err
 	}
-	path := fmt.Sprintf("/api/devices/%s/stop", url.PathEscape(dev.ID))
-	if err := c.doJSON(ctx, http.MethodPost, path, map[string]any{"force": force}, nil); err != nil {
-		return err
+	if c.useCastV2() {
+		if err := c.castV2Stop(ctx, dev, force); err != nil {
+			return err
+		}
+	} else {
+		path := fmt.Sprintf("/api/devices/%s/stop", url.PathEscape(dev.ID))
+		if err := c.doJSON(ctx, http.MethodPost, path, map[string]any{"force": force}, nil); err != nil {
+			return err
+		}
 	}
 	c.mu.Lock()
 	if c.activeID == normCastID(dev.ID) {
@@ -398,10 +488,17 @@ func (c *CastClient) SetVolume(ctx context.Context, deviceID string, volumePct i
 	} else if volumePct > 100 {
 		volumePct = 100
 	}
+	if c.useCastV2() {
+		if err := c.castV2SetVolume(ctx, dev, &volumePct, nil); err != nil {
+			return 0, err
+		}
+		return volumePct, nil
+	}
 	path := fmt.Sprintf("/api/devices/%s/volume", url.PathEscape(dev.ID))
 	if err := c.doJSON(ctx, http.MethodPost, path, map[string]any{"volume_pct": volumePct}, nil); err != nil {
 		return 0, err
 	}
+	c.applyReceiverVolume(dev.ID, floatPtr(float64(volumePct)/100.0), nil)
 	return volumePct, nil
 }
 
@@ -411,9 +508,18 @@ func (c *CastClient) SetMute(ctx context.Context, deviceID string, muted bool) e
 	if err != nil {
 		return err
 	}
+	if c.useCastV2() {
+		return c.castV2SetVolume(ctx, dev, nil, &muted)
+	}
 	path := fmt.Sprintf("/api/devices/%s/volume", url.PathEscape(dev.ID))
-	return c.doJSON(ctx, http.MethodPost, path, map[string]any{"muted": muted}, nil)
+	if err := c.doJSON(ctx, http.MethodPost, path, map[string]any{"muted": muted}, nil); err != nil {
+		return err
+	}
+	c.applyReceiverVolume(dev.ID, nil, &muted)
+	return nil
 }
+
+func floatPtr(v float64) *float64 { return &v }
 
 // TransportFinished reports whether the active Cast device reports an IDLE/FINISHED state.
 func (c *CastClient) TransportFinished(ctx context.Context, deviceID string) bool {

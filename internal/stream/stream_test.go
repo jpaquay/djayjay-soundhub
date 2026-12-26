@@ -382,4 +382,21 @@ func TestStreamOnlyHandlerIsolationRangeAndLive(t *testing.T) {
 	if rec.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("live stream expected Cache-Control: no-store, got %q", rec.Header().Get("Cache-Control"))
 	}
+
+	// 6. High-rate (96 kHz) audio interfaces are accepted and resampled cleanly for Sonos/Cast MP3 compatibility.
+	args96 := DefaultFFmpegArgs("ffmpeg", 96000, 2, "s16le", 192)
+	argStr := ""
+	for i := 0; i+1 < len(args96); i++ {
+		argStr += args96[i] + "=" + args96[i+1] + " "
+	}
+	if !bytes.Contains([]byte(argStr), []byte("-ar=96000")) || !bytes.Contains([]byte(argStr), []byte("-ar=44100")) {
+		t.Fatalf("expected 96 kHz input + 44.1 kHz MP3 output resample args, got %v", args96)
+	}
+	sess96, err := relay.Start(context.Background(), 96000, 2, "s16le", "cast-studio")
+	if err != nil {
+		t.Fatalf("Start(96000): %v", err)
+	}
+	if sess96.SampleRate != 96000 {
+		t.Fatalf("sess96.SampleRate = %d, want 96000", sess96.SampleRate)
+	}
 }

@@ -1043,6 +1043,46 @@ input[type="range"]::-moz-range-thumb {
   border-radius: var(--r-sm);
 }
 
+.output-status-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.output-warning-box {
+  margin-top: 8px;
+  padding: 8px 10px;
+  background: var(--alert-soft);
+  border: 1px solid var(--status-alert);
+  border-radius: var(--r-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.output-sink-row {
+  margin-top: 8px;
+  padding: 8px 10px;
+  background: var(--surface-lowest);
+  border-radius: var(--r-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.output-sink-select {
+  width: 100%;
+  min-width: 0;
+}
+
+.btn-output-active {
+  background: var(--live-soft);
+  border-color: var(--status-live);
+  color: var(--text-0);
+}
+
 /* Toast Region & Drag-Drop Overlay */
 .toast-region {
   position: fixed;

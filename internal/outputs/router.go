@@ -87,6 +87,8 @@ type RouterState struct {
 	RelaySessionID string       `json:"relay_session_id,omitempty"`
 	SonosAvailable bool         `json:"sonos_available"`
 	CastAvailable  bool         `json:"cast_available"`
+	RelayAvailable bool         `json:"relay_available"`
+	StreamReady    bool         `json:"stream_ready"`
 	SonosRooms     []SonosRoom  `json:"sonos_rooms"`
 	SonosGroups    []SonosGroup `json:"sonos_groups"`
 	CastDevices    []CastDevice `json:"cast_devices"`
@@ -167,6 +169,8 @@ func (r *OutputRouter) GetState() RouterState {
 		MonitorMuted:   r.monitorMuted,
 		LatencyMsEst:   r.latencyMsEst,
 		RelaySessionID: r.relaySessionID,
+		RelayAvailable: r.relay != nil,
+		StreamReady:    r.streamBaseURL != "",
 		QueueLen:       len(r.queue),
 		QueuePos:       r.queuePos,
 	}
@@ -282,6 +286,9 @@ func (r *OutputRouter) selectDirect(ctx context.Context, fam, targetID string, r
 	if r.tokens == nil {
 		return RouterState{}, errors.New("outputs: token store not configured")
 	}
+	if r.streamBaseURL == "" {
+		return RouterState{}, errors.New("outputs: stream_public_base_url is not configured")
+	}
 	queue := append([]int64(nil), req.TrackIDs...)
 	firstID := req.TrackID
 	if firstID == 0 && len(queue) > 0 {
@@ -373,6 +380,9 @@ func (r *OutputRouter) selectDirect(ctx context.Context, fam, targetID string, r
 func (r *OutputRouter) selectLiveRelay(ctx context.Context, fam, targetID string, sampleRate int) (RouterState, error) {
 	if r.relay == nil {
 		return RouterState{}, errors.New("outputs: live relay is not configured")
+	}
+	if r.streamBaseURL == "" {
+		return RouterState{}, errors.New("outputs: stream_public_base_url is not configured")
 	}
 	if sampleRate == 0 {
 		sampleRate = 48000
@@ -544,6 +554,52 @@ func (r *OutputRouter) SonosGroup(ctx context.Context, action, coordinatorID, me
 		return RouterState{}, ErrSonosUnavailable
 	}
 	if _, err := r.sonos.Group(ctx, action, coordinatorID, memberID); err != nil {
+		return RouterState{}, err
+	}
+	state := r.GetState()
+	r.publishState(state)
+	return state, nil
+}
+
+type castRescanner interface {
+	Rescan(ctx context.Context) (CastSnapshot, error)
+}
+
+type castWaker interface {
+	Wake(ctx context.Context, deviceID string) error
+}
+
+// CastRescan triggers Cast discovery refresh and publishes updated router state.
+func (r *OutputRouter) CastRescan(ctx context.Context) (RouterState, error) {
+	if r.cast == nil || !r.cast.Available() {
+		return RouterState{}, ErrCastUnavailable
+	}
+	if rescanner, ok := r.cast.(castRescanner); ok {
+		if _, err := rescanner.Rescan(ctx); err != nil {
+			return RouterState{}, err
+		}
+	} else if _, err := r.cast.Refresh(ctx, true); err != nil {
+		return RouterState{}, err
+	}
+	state := r.GetState()
+	r.publishState(state)
+	return state, nil
+}
+
+// CastWake wakes a standby Cast target (with bridge + SSRF allowlist verification).
+func (r *OutputRouter) CastWake(ctx context.Context, deviceID string) (RouterState, error) {
+	if r.cast == nil || !r.cast.Available() {
+		return RouterState{}, ErrCastUnavailable
+	}
+	targetID := strings.TrimSpace(deviceID)
+	if targetID == "" {
+		return RouterState{}, ErrTargetRequired
+	}
+	waker, ok := r.cast.(castWaker)
+	if !ok {
+		return RouterState{}, errors.New("outputs: cast driver does not support wake")
+	}
+	if err := waker.Wake(ctx, targetID); err != nil {
 		return RouterState{}, err
 	}
 	state := r.GetState()

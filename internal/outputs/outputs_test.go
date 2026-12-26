@@ -106,6 +106,30 @@ func TestSonosSSRFAndXMLValidation(t *testing.T) {
 	}
 }
 
+func TestSonosExactMIMETypesInDIDLLite(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		uri     string
+		isRadio bool
+		want    string
+	}{
+		{"http://10.10.10.10:8889/stream/track/tok/42.mp3", false, `protocolInfo="http-get:*:audio/mpeg:*"`},
+		{"http://10.10.10.10:8889/stream/track/tok/42.m4a", false, `protocolInfo="http-get:*:audio/mp4:*"`},
+		{"http://10.10.10.10:8889/stream/track/tok/42.flac?x=1", false, `protocolInfo="http-get:*:audio/flac:*"`},
+		{"http://10.10.10.10:8889/stream/track/tok/42.wav", false, `protocolInfo="http-get:*:audio/wav:*"`},
+		{"http://10.10.10.10:8889/stream/track/tok/42.ogg", false, `protocolInfo="http-get:*:audio/ogg:*"`},
+		{"http://10.10.10.10:8889/stream/track/tok/42.opus", false, `protocolInfo="http-get:*:audio/opus:*"`},
+		{"http://10.10.10.10:8889/stream/track/tok/42.aiff", false, `protocolInfo="http-get:*:audio/aiff:*"`},
+		{"x-rincon-mp3radio://10.10.10.10:8889/stream/live/abc.mp3", true, `protocolInfo="http-get:*:audio/mpeg:*"`},
+	}
+	for _, tc := range cases {
+		didl := BuildDIDLLite(tc.uri, "Test Track", tc.isRadio)
+		if !strings.Contains(didl, tc.want) {
+			t.Fatalf("BuildDIDLLite(%q, %v) missing %q in %s", tc.uri, tc.isRadio, tc.want, didl)
+		}
+	}
+}
+
 func TestCastClientGracefulDisabledAndSSRF(t *testing.T) {
 	t.Parallel()
 	disabled := NewCastClient(CastConfig{})

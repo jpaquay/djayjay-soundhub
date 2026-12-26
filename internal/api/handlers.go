@@ -70,16 +70,18 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 		"transcode_available": caps.Transcode,
 		"media":               caps,
 		"audio_plane": map[string]any{
-			"stream_server_enabled": streamPortEnabled,
-			"native_formats":        []string{"MP3", "M4A", "MP4", "AAC", "WAV", "FLAC"},
-			"transcode_formats":     []string{"WMA", "OGG", "OPUS", "AIFF"},
-			"drm_blocked_formats":   []string{"M4P"},
+			"stream_server_enabled":  streamPortEnabled,
+			"stream_base_configured": strings.TrimSpace(s.cfg.StreamPublicBaseURL) != "",
+			"native_formats":         []string{"MP3", "M4A", "MP4", "AAC", "WAV", "FLAC"},
+			"transcode_formats":      []string{"WMA", "OGG", "OPUS", "AIFF"},
+			"drm_blocked_formats":    []string{"M4P"},
 		},
 		"outputs": map[string]any{
 			"sonos_available":  s.sonos != nil && s.sonos.Available(),
 			"cast_available":   s.cast != nil && s.cast.Available(),
 			"router_available": s.router != nil,
 			"relay_available":  s.relay != nil,
+			"stream_ready":     streamPortEnabled && strings.TrimSpace(s.cfg.StreamPublicBaseURL) != "",
 		},
 		"sse": map[string]any{
 			"max_clients":    16,
@@ -810,6 +812,57 @@ func (s *Server) handleOutputsSonosGroup(w http.ResponseWriter, r *http.Request)
 		status := http.StatusBadGateway
 		if errors.Is(err, outputs.ErrSonosUnavailable) {
 			status = http.StatusServiceUnavailable
+		}
+		security.WriteJSONError(w, status, security.SanitizeError(err, 180))
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		outputs.RouterState
+		OK bool `json:"ok"`
+	}{RouterState: state, OK: true})
+}
+
+func (s *Server) handleOutputsCastRescan(w http.ResponseWriter, r *http.Request) {
+	if s.router == nil {
+		security.WriteJSONError(w, http.StatusServiceUnavailable, "output router unavailable")
+		return
+	}
+	state, err := s.router.CastRescan(r.Context())
+	if err != nil {
+		status := http.StatusBadGateway
+		if errors.Is(err, outputs.ErrCastUnavailable) {
+			status = http.StatusServiceUnavailable
+		}
+		security.WriteJSONError(w, status, security.SanitizeError(err, 180))
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		outputs.RouterState
+		OK bool `json:"ok"`
+	}{RouterState: state, OK: true})
+}
+
+func (s *Server) handleOutputsCastWake(w http.ResponseWriter, r *http.Request) {
+	if s.router == nil {
+		security.WriteJSONError(w, http.StatusServiceUnavailable, "output router unavailable")
+		return
+	}
+	var body struct {
+		TargetID string `json:"target_id"`
+	}
+	if !readJSONBody(w, r, &body) {
+		return
+	}
+	state, err := s.router.CastWake(r.Context(), body.TargetID)
+	if err != nil {
+		status := http.StatusBadGateway
+		switch {
+		case errors.Is(err, outputs.ErrTargetRequired):
+			status = http.StatusBadRequest
+		case errors.Is(err, outputs.ErrCastUnavailable):
+			status = http.StatusServiceUnavailable
+		case errors.Is(err, outputs.ErrCastSSRFBlocked):
+			status = http.StatusForbidden
 		}
 		security.WriteJSONError(w, status, security.SanitizeError(err, 180))
 		return

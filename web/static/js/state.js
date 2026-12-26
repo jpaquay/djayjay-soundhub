@@ -72,6 +72,9 @@ let state = {
     oauthConfigured: false,
     authenticated: false,
     allowPublicDemo: false,
+    allowLanPlayback: false,
+    lanPlayback: false,
+    network: 'unknown',
     isAdmin: false,
     user: null,
   },
@@ -81,10 +84,18 @@ let state = {
     transcodeAvailable: false,
     sonosAvailable: false,
     castAvailable: false,
+    relayAvailable: false,
+    streamReady: false,
+    allowLanPlayback: false,
+    sinkIdSupported: typeof AudioContext !== 'undefined' && typeof AudioContext.prototype?.setSinkId === 'function',
     midiSupported: typeof navigator !== 'undefined' && typeof navigator.requestMIDIAccess === 'function',
     workletSupported: typeof window !== 'undefined' && typeof window.AudioWorkletNode === 'function',
   },
   status: {},
+  audioSinkId: '',
+  audioOutputDevices: [],
+  savedLocalFolder: null,
+  monitorOverride: false,
   outputs: {
     active_family: 'browser',
     active_target_id: null,
@@ -218,6 +229,21 @@ export const actions = {
     store.setState({
       outputs: { ...state.outputs, ...(outputs || {}) },
     });
+  },
+
+  setAudioSink(sinkId, devices) {
+    const patch = {};
+    if (sinkId !== undefined) patch.audioSinkId = String(sinkId || '');
+    if (Array.isArray(devices)) patch.audioOutputDevices = devices;
+    store.setState(patch);
+  },
+
+  setSavedLocalFolder(info) {
+    store.setState({ savedLocalFolder: info || null });
+  },
+
+  setMonitorOverride(allow) {
+    store.setState({ monitorOverride: Boolean(allow) });
   },
 
   updateDeck(deckId, patch) {

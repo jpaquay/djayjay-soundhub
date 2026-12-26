@@ -1091,10 +1091,21 @@ function createMobileStages() {
     }
   }
 
+  const mReconnectBtn = h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn btn-secondary btn-sm hidden',
+      onClick: () => appCtx.reconnectSavedFolder?.().then(renderMobileCrate),
+    },
+    [icon('refresh', 14), 'Reconnect'],
+  );
+
   const cratePanel = h('section', { class: 'panel-card mobile-stage-panel mobile-stage-crate', 'aria-label': 'Crate Loader' }, [
     h('div', { class: 'toolbar' }, [
       h('button', { type: 'button', class: 'btn btn-primary btn-sm', onClick: () => appCtx.loadDemoMix() }, [icon('music', 14), 'Load Demo Mix (A+B)']),
       h('button', { type: 'button', class: 'btn btn-secondary btn-sm', onClick: () => appCtx.openLocalFolderPicker().then(renderMobileCrate) }, [icon('folder', 14), 'Folder']),
+      mReconnectBtn,
       h('button', { type: 'button', class: 'btn btn-secondary btn-sm', onClick: () => appCtx.openLocalFilePicker().then(renderMobileCrate) }, [icon('upload', 14), 'Files']),
     ]),
     mCrateSearch,
@@ -1109,6 +1120,7 @@ function createMobileStages() {
     padsPanel,
     cratePanel,
     autoPanel,
+    mReconnectBtn,
     syncPadStage,
     renderMobileCrate,
   };
@@ -1461,6 +1473,16 @@ function buildConsoleScaffold() {
     [icon('midi', 14), st.midiConnected ? `MIDI: ${st.midiName || 'Connected'}` : 'MIDI: Ready'],
   );
 
+  const reconnectFolderBtn = h(
+    'button',
+    {
+      type: 'button',
+      class: `btn btn-secondary btn-sm${st.savedLocalFolder && !st.localFiles?.length ? '' : ' hidden'}`,
+      onClick: () => appCtx.reconnectSavedFolder?.(),
+    },
+    [icon('refresh', 14), st.savedLocalFolder?.name ? `Reconnect ${st.savedLocalFolder.name}` : 'Reconnect Folder'],
+  );
+
   const toolbar = h('div', { class: 'console-toolbar' }, [
     h('div', { class: 'console-toolbar-group' }, [
       h('div', { class: 'density-switch', role: 'radiogroup', 'aria-label': 'Console density' }, densityRadios),
@@ -1483,6 +1505,7 @@ function buildConsoleScaffold() {
         },
         [icon('folder', 14), 'Open Folder'],
       ),
+      reconnectFolderBtn,
       h(
         'button',
         {
@@ -1527,7 +1550,7 @@ function buildConsoleScaffold() {
   }
 
   activeModeBuilt = density;
-  consoleRefs = { ...modeRefs, midiPill, autoGainBtn };
+  consoleRefs = { ...modeRefs, midiPill, autoGainBtn, reconnectFolderBtn };
   updateFromStore();
   startMeterLoop();
 }
@@ -1655,6 +1678,15 @@ function updateFromStore() {
     consoleRefs.shell.dataset.mobileStage = st.mobileStage || 'deckA';
   }
 
+  if (consoleRefs.reconnectFolderBtn) {
+    const showReconnect = Boolean(st.savedLocalFolder && !st.localFiles?.length);
+    consoleRefs.reconnectFolderBtn.classList.toggle('hidden', !showReconnect);
+    if (showReconnect && st.savedLocalFolder?.name) {
+      clear(consoleRefs.reconnectFolderBtn);
+      mount(consoleRefs.reconnectFolderBtn, [icon('refresh', 14), `Reconnect ${st.savedLocalFolder.name}`]);
+    }
+  }
+
   if (consoleRefs.midiPill) {
     consoleRefs.midiPill.classList.toggle('hidden', !st.capabilities.midiSupported);
     clear(consoleRefs.midiPill);
@@ -1734,6 +1766,10 @@ function updateFromStore() {
   mount(consoleRefs.dockPlayB, [icon(engB.playing ? 'pause' : 'play', 16), engB.playing ? 'Pause B' : 'Play B']);
 
   consoleRefs.mobileStages.syncPadStage();
+  if (consoleRefs.mobileStages.mReconnectBtn) {
+    const showReconnect = Boolean(st.savedLocalFolder && !st.localFiles?.length);
+    consoleRefs.mobileStages.mReconnectBtn.classList.toggle('hidden', !showReconnect);
+  }
 
   updateLiveReadouts();
   if (engA.playing || engB.playing) {

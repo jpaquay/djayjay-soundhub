@@ -231,6 +231,8 @@ func (s *Server) buildHandler() http.Handler {
 	mux.Handle("POST /api/outputs/stop", s.auth.RequirePlaybackMutation(http.HandlerFunc(s.handleOutputsStop)))
 	mux.Handle("POST /api/outputs/volume", s.auth.RequirePlaybackMutation(http.HandlerFunc(s.handleOutputsVolume)))
 	mux.Handle("POST /api/outputs/sonos/group", s.auth.RequirePlaybackMutation(http.HandlerFunc(s.handleOutputsSonosGroup)))
+	mux.Handle("POST /api/outputs/cast/rescan", s.auth.RequirePlaybackMutation(http.HandlerFunc(s.handleOutputsCastRescan)))
+	mux.Handle("POST /api/outputs/cast/wake", s.auth.RequirePlaybackMutation(http.HandlerFunc(s.handleOutputsCastWake)))
 
 	mux.Handle("POST /api/stream/token", s.auth.RequirePlaybackMutation(http.HandlerFunc(s.handleCreateStreamToken)))
 	mux.Handle("DELETE /api/stream/token/{token}", s.auth.RequirePlaybackMutation(http.HandlerFunc(s.handleDeleteStreamToken)))

@@ -223,17 +223,47 @@ func EscapeXML(v string) string {
 	return html.EscapeString(v)
 }
 
+// ContentTypeForURI infers an exact Sonos-friendly MIME type from the stream URI path.
+func ContentTypeForURI(rawURI string) string {
+	path := strings.TrimSpace(rawURI)
+	if u, err := url.Parse(path); err == nil && u.Path != "" {
+		path = u.Path
+	}
+	lower := strings.ToLower(path)
+	switch {
+	case strings.HasSuffix(lower, ".mp3"):
+		return "audio/mpeg"
+	case strings.HasSuffix(lower, ".m4a"), strings.HasSuffix(lower, ".mp4"):
+		return "audio/mp4"
+	case strings.HasSuffix(lower, ".aac"):
+		return "audio/aac"
+	case strings.HasSuffix(lower, ".flac"):
+		return "audio/flac"
+	case strings.HasSuffix(lower, ".wav"):
+		return "audio/wav"
+	case strings.HasSuffix(lower, ".ogg"):
+		return "audio/ogg"
+	case strings.HasSuffix(lower, ".opus"):
+		return "audio/opus"
+	case strings.HasSuffix(lower, ".aiff"), strings.HasSuffix(lower, ".aif"):
+		return "audio/aiff"
+	default:
+		return "audio/*"
+	}
+}
+
 // BuildDIDLLite builds DIDL-Lite metadata XML with all dynamic values strictly escaped.
 func BuildDIDLLite(uri, title string, isRadio bool) string {
 	if strings.TrimSpace(title) == "" {
 		title = "DJayJay SoundHub"
 	}
 	upnpClass := "object.item.audioItem.musicTrack"
-	protocol := "http-get:*:audio/*:*"
+	mime := ContentTypeForURI(uri)
 	if isRadio {
 		upnpClass = "object.item.audioItem.audioBroadcast"
-		protocol = "http-get:*:audio/mpeg:*"
+		mime = "audio/mpeg"
 	}
+	protocol := "http-get:*:" + mime + ":*"
 	return `<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" ` +
 		`xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" ` +
 		`xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">` +

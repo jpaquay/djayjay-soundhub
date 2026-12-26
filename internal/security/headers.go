@@ -17,7 +17,7 @@ func SetSecurityHeaders(w http.ResponseWriter, isHTTPS bool) {
 	h.Set("Cross-Origin-Opener-Policy", "same-origin-allow-popups")
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 	h.Set("Referrer-Policy", "same-origin")
-	h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), midi=(self)")
+	h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), midi=(self), speaker-selection=(self)")
 	if isHTTPS {
 		h.Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload")
 	}

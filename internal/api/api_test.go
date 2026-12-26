@@ -1295,14 +1295,42 @@ func TestLANPlaybackRouteWiringAndCSRFFailClosed(t *testing.T) {
 		t.Fatalf("LAN POST /api/library/scan = %d, want 401", recScan.Code)
 	}
 
-	// 5. /api/capabilities reports allow_lan_playback=true.
+	// 5. /api/capabilities reports allow_lan_playback=true and outputs.stream_ready.
 	recCap := httptest.NewRecorder()
 	env.srv.Handler().ServeHTTP(recCap, httptest.NewRequest(http.MethodGet, "/api/capabilities", nil))
 	var capBody struct {
 		AllowLANPlayback bool `json:"allow_lan_playback"`
+		Outputs          struct {
+			StreamReady bool `json:"stream_ready"`
+		} `json:"outputs"`
 	}
 	_ = json.NewDecoder(recCap.Body).Decode(&capBody)
 	if !capBody.AllowLANPlayback {
 		t.Fatalf("expected allow_lan_playback=true in /api/capabilities")
+	}
+
+	// 6. Cast rescan & wake require playback auth and return 503 when Cast is unconfigured (not 404).
+	reqRescan := httptest.NewRequest(http.MethodPost, "/api/outputs/cast/rescan", strings.NewReader(`{}`))
+	reqRescan.RemoteAddr = "10.42.0.9:50001"
+	reqRescan.Host = "booth.example"
+	reqRescan.Header.Set("Content-Type", "application/json")
+	reqRescan.Header.Set("X-Forwarded-For", "192.168.10.50")
+	reqRescan.Header.Set("Origin", "http://booth.example")
+	reqRescan.Header.Set("Sec-Fetch-Site", "same-origin")
+	recRescan := httptest.NewRecorder()
+	env.srv.Handler().ServeHTTP(recRescan, reqRescan)
+	if recRescan.Code != http.StatusServiceUnavailable {
+		t.Fatalf("LAN POST /api/outputs/cast/rescan = %d, want 503", recRescan.Code)
+	}
+
+	reqWakePub := httptest.NewRequest(http.MethodPost, "/api/outputs/cast/wake", strings.NewReader(`{"target_id":"cast-1"}`))
+	reqWakePub.RemoteAddr = "10.42.0.9:50001"
+	reqWakePub.Host = "booth.example"
+	reqWakePub.Header.Set("Content-Type", "application/json")
+	reqWakePub.Header.Set("X-Forwarded-For", "203.0.113.55")
+	recWakePub := httptest.NewRecorder()
+	env.srv.Handler().ServeHTTP(recWakePub, reqWakePub)
+	if recWakePub.Code != http.StatusUnauthorized {
+		t.Fatalf("public IP POST /api/outputs/cast/wake = %d, want 401", recWakePub.Code)
 	}
 }

@@ -338,6 +338,32 @@ async function checkCamelotHelper(jsFiles) {
     }
   }
 
+  try {
+    const mod = await import(pathToFileURL(path.join(JS_DIR, 'camelot.js')).href);
+    if (typeof mod.normalizeKeyToCamelot !== 'function') {
+      fail('camelot.js must export normalizeKeyToCamelot(raw)');
+      return;
+    }
+    const keyCases = [
+      ['Am', '8A'],
+      ['A minor', '8A'],
+      ['C', '8B'],
+      ['F#m', '11A'],
+      ['12B', '12B'],
+      ['unknown-key', ''],
+    ];
+    for (const [raw, want] of keyCases) {
+      const got = mod.normalizeKeyToCamelot(raw);
+      if (got !== want) {
+        fail(`normalizeKeyToCamelot(${JSON.stringify(raw)}) = ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
+        return;
+      }
+    }
+  } catch (err) {
+    fail(`Failed verifying normalizeKeyToCamelot: ${err?.message || err}`);
+    return;
+  }
+
   console.log(`PASS: Camelot compatibility helper verified (${foundMod} -> ${foundFnName})`);
 }
 

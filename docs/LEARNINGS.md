@@ -1,0 +1,39 @@
+# DJayJay SoundHub — Engineering Learnings (`docs/LEARNINGS.md`)
+
+This document records durable technical lessons uncovered during real-world LAN deployment, cloud OAuth hardening, OSS hygiene audits, and local audio connect engineering.
+
+## 1. LAN Hardware Output & Streaming Findings
+
+### 1.1 Sonos S1 Requires Exact DIDL-Lite `protocolInfo` MIME Types
+- **Symptom:** Sonos S1 speakers stalled or rejected direct track URIs when `BuildDIDLLite` emitted the wildcard `http-get:*:audio/*:*`.
+- **Root Cause:** Older UPnP / Sonos S1 firmware validates `<res protocolInfo="http-get:*:<mime>:*">` strictly before issuing the HTTP range `GET` request.
+- **Fix:** `internal/outputs/sonos.go` infers exact MIME types from the stream URI path (`audio/mpeg`, `audio/mp4`, `audio/aac`, `audio/flac`, `audio/wav`, `audio/ogg`, `audio/opus`, `audio/aiff`) and uses `audio/mpeg` (`x-rincon-mp3radio://...`) for live relays.
+
+### 1.2 Discovery Bridge vs. Direct Cast v2 TLS Control (`port 8009`)
+- **Symptom:** LAN mDNS discovery bridges expose `GET /api/state`, `POST /api/devices/rescan`, and `POST /api/devices/{id}/wake`, not per-device `/play`, `/stop`, or `/volume` REST endpoints.
+- **Fix:** Implemented a pure-Go (`CGO_ENABLED=0`) Cast v2 protobuf + TLS client (`internal/outputs/castv2.go`) speaking `CONNECT`, `RECEIVER/LAUNCH` (`CC1AD845`), `MEDIA/LOAD`, `SET_VOLUME`, and foreign-media-aware `STOP` directly to allowlisted RFC1918 Cast targets on port `8009`.
+- **Safety:** `Stop(ctx, id, false)` skips opening TCP sockets to idle/asleep TVs when no DJayJay session is active, and inspects `media.contentId` so unrelated household streams are never interrupted unless `force=true`.
+
+### 1.3 Smart Routing (`Auto` vs `Direct` vs `Live Relay`) & Sample-Rate Resilience
+- **Symptom:** Defaulting hardware speakers to `Direct Auto-Queue` caused failures whenever DJs loaded **Demo Synth** or **Browser Local Files** (which exist purely client-side and have no server catalog ID).
+- **Fix:** `web/static/js/output-popover.js` defaults to **Smart Auto**, which inspects active decks/queue and automatically chooses **Live Relay Automix** when browser-local or Demo Synth tracks are active, and **Direct Auto-Queue** when server catalog tracks are loaded.
+- **Hardware Sample Rates:** `internal/stream/relay.go` accepts `16000..96000` Hz `AudioContext` inputs and resamples inputs `> 48000` Hz down to `44100` Hz for `libmp3lame` so studio USB interfaces work seamlessly with Sonos S1 and Chromecast.
+
+### 1.4 LAN Playback Auth Boundary (`DJAYJAY_ALLOW_LAN_PLAYBACK`) & Firewall NodePorts
+- **Pattern:** Keep library ingestion (`POST /api/library/scan`) strictly admin-only (`RequireMutation`), while allowing `RequirePlaybackMutation` for hardware playback/volume/relay on trusted RFC1918/Tailnet CIDRs when `DJAYJAY_ALLOW_LAN_PLAYBACK=true` in `local` mode (fail-closed in `cloud` mode, with CSRF same-origin enforcement still active).
+- **Network Plumb-Through:** Both control (`8888`) and isolated media (`8889` / advertised stream NodePort) must be reachable by speaker VLANs, and `DJAYJAY_STREAM_PUBLIC_BASE_URL` must reflect the LAN-routable host:port rather than `127.0.0.1`.
+
+## 2. Browser Local Audio Connect & Privacy Invariants
+
+### 2.1 Zero-Upload Local Files + IndexedDB Directory Persistence
+- Browser local files (`showDirectoryPicker()`, `<input type="file">`, Drag & Drop) are decoded in-browser via Web Audio API and analyzed in a Web Worker — raw audio bytes never leave the device.
+- `FileSystemDirectoryHandle` references are persisted read-only (`{ mode: 'read' }`) in IndexedDB (`dir_handles`), enabling one-click **Reconnect Folder** after reloads alongside pure-JS metadata extraction (`ID3v2`, `FLAC` Vorbis comments, `MP4` `ilst` atoms, and `TKEY`/`INITIALKEY` Camelot normalization).
+
+### 2.2 Output Device Routing (`AudioContext.setSinkId()`) Under Strict Security Headers
+- Strict `Permissions-Policy` headers block Web Audio output device switching unless `speaker-selection=(self)` is explicitly permitted alongside `midi=(self)`.
+- `internal/security/headers.go` grants `speaker-selection=(self)`, allowing DJs in Chromium/Edge browsers to route Web Audio directly to Bluetooth speakers, headphones, or USB DACs from the Output Router popover without touching OS defaults.
+
+## 3. Cloud Deployment & OSS Leak Hygiene
+
+- **CSRF Loopback Rule:** When `DJAYJAY_PUBLIC_BASE_URL` is `https://djay.netdev.be` or `https://dj.netdev.be`, `CSRFMiddlewareWithBase` enforces HTTPS origins on public hosts while allowing loopback HTTP (`127.0.0.1` / `localhost`) for containerized local smoke tests (`scripts/audit_live_site.mjs`).
+- **OSS Test Fixture Rule:** Never place real homelab hostnames or private deployment subnets inside Go tests or docs; use RFC1918 test ranges (`10.10.10.0/24`, `192.168.10.0/24`) and RFC2606 domains (`booth.example`, `evil.example`), enforced by `scripts/check_csp_a11y.py`.

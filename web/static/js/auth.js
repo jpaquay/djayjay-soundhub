@@ -15,6 +15,9 @@ export async function refreshAuthState(actions) {
         oauthConfigured: Boolean(res.oauth_configured ?? (res.mode === 'google-oauth' && res.configured)),
         authenticated: Boolean(res.authenticated),
         allowPublicDemo: Boolean(res.allow_public_demo),
+        allowLanPlayback: Boolean(res.allow_lan_playback),
+        lanPlayback: Boolean(res.lan_playback),
+        network: res.network || 'unknown',
         isAdmin: Boolean(res.is_admin),
         user: res.user || res.principal || null,
       });
@@ -90,6 +93,13 @@ export function renderAuthBadge(container, appCtx) {
         [icon('logIn', 15), h('span', { class: 'btn-label' }, 'Sign in with Google')],
       ),
     ]);
+    return;
+  }
+
+  if (auth.lanPlayback) {
+    container.appendChild(
+      h('span', { class: 'badge badge-live', title: 'Trusted local network playback control enabled' }, 'LAN Booth'),
+    );
     return;
   }
 

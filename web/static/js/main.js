@@ -4,13 +4,21 @@ import { icon } from './icons.js';
 import { store, actions } from './state.js';
 import { AudioEngine } from './audio-engine.js';
 import { getDemoCatalog } from './demo-synth.js';
-import { ingestLocalFiles, pickLocalFolder, saveLocalTrackMeta } from './local-files.js';
+import {
+  clearAllObjectUrls,
+  forgetSavedLocalFolder,
+  getSavedLocalFolder,
+  ingestLocalFiles,
+  pickLocalFolder,
+  reconnectSavedLocalFolder,
+  saveLocalTrackMeta,
+} from './local-files.js';
 import { initMidi } from './midi-controller.js';
 import { createWakeLockManager } from './wake-lock.js';
 import { initMediaSession } from './media-session.js';
 import { refreshAuthState, renderAuthBadge } from './auth.js';
 import { initDjConsole, onActivate as onConsoleActivate } from './dj-console.js';
-import { initOutputPopover, refreshOutputs, updateOutputsInPlace } from './output-popover.js';
+import { initOutputPopover, refreshBrowserAudioDevices, refreshOutputs, updateOutputsInPlace } from './output-popover.js';
 import { initCrateDialog, openCrate } from './crate-dialog.js';
 
 let sseCleanup = null;
@@ -227,24 +235,77 @@ async function loadDemoMix() {
   actions.pushToast('Demo Mix loaded on Deck A & Deck B. Hit Play and mix!', 'live');
 }
 
+async function applyIngestedLocalRecords(records, label) {
+  if (!records || !records.length) return [];
+  const merged = mergeLocalFiles(store.getState().localFiles, records);
+  actions.setLocalFiles(merged);
+  actions.pushToast(`Added ${records.length} ${label} (processed locally in browser, zero upload)`, 'live');
+
+  const decks = store.getState().decks;
+  let loadedAny = false;
+  if (!decks.A.track && records[0]) {
+    await loadDeck('A', records[0]);
+    loadedAny = true;
+    if (!decks.B.track && records[1]) {
+      await loadDeck('B', records[1]);
+    }
+  } else if (!decks.B.track && records[0]) {
+    await loadDeck('B', records[0]);
+    loadedAny = true;
+  }
+
+  if (!loadedAny) {
+    openCrate('', 'local_file');
+  }
+  return records;
+}
+
 async function openLocalFolderPicker() {
   try {
-    const records = await pickLocalFolder();
-    if (records === null) {
+    const picked = await pickLocalFolder();
+    if (picked === null) {
       return openLocalFilePicker(true);
     }
-    if (records.length) {
-      const merged = mergeLocalFiles(store.getState().localFiles, records);
-      actions.setLocalFiles(merged);
-      actions.pushToast(`Added ${records.length} local audio file(s)`, 'live');
+    const saved = await getSavedLocalFolder();
+    if (saved) actions.setSavedLocalFolder({ name: saved.name, savedAt: saved.savedAt });
+    const records = Array.isArray(picked) ? picked : picked.records || [];
+    if (!records.length) {
+      actions.pushToast('No supported audio files found in selected folder', 'info');
+      return [];
     }
-    return records;
+    return applyIngestedLocalRecords(records, `track(s) from ${picked.folderName || 'folder'}`);
   } catch (err) {
     if (err?.name !== 'AbortError') {
       actions.pushToast(`Folder picker note: ${err.message}`, 'info');
     }
     return [];
   }
+}
+
+async function reconnectSavedFolder() {
+  try {
+    const res = await reconnectSavedLocalFolder();
+    if (!res) {
+      actions.setSavedLocalFolder(null);
+      return openLocalFolderPicker();
+    }
+    if (!res.records.length) {
+      actions.pushToast(`No supported audio files found in ${res.folderName}`, 'info');
+      return [];
+    }
+    return applyIngestedLocalRecords(res.records, `track(s) reconnected from ${res.folderName}`);
+  } catch (err) {
+    actions.pushToast(`Folder reconnect note: ${err.message}`, 'info');
+    return [];
+  }
+}
+
+async function clearLocalLibrary() {
+  clearAllObjectUrls();
+  actions.setLocalFiles([]);
+  await forgetSavedLocalFolder();
+  actions.setSavedLocalFolder(null);
+  actions.pushToast('Cleared browser-local tracks and saved folder handle', 'info');
 }
 
 function openLocalFilePicker(directoryMode = false) {
@@ -260,9 +321,7 @@ function openLocalFilePicker(directoryMode = false) {
       input.removeEventListener('change', onChange);
       const records = await ingestLocalFiles(input.files);
       if (records.length) {
-        const merged = mergeLocalFiles(store.getState().localFiles, records);
-        actions.setLocalFiles(merged);
-        actions.pushToast(`Loaded ${records.length} local track(s)`, 'live');
+        await applyIngestedLocalRecords(records, 'local audio file(s)');
       }
       resolve(records);
     };
@@ -466,10 +525,11 @@ function wireGlobalShortcuts() {
 async function bootstrapData() {
   actions.setDemoTracks(getDemoCatalog());
 
-  const [capRes, statRes, outRes] = await Promise.allSettled([
+  const [capRes, statRes, outRes, savedFolder] = await Promise.allSettled([
     apiGet('api/capabilities'),
     apiGet('api/status'),
     apiGet('api/outputs'),
+    getSavedLocalFolder(),
     refreshAuthState(actions),
   ]);
 
@@ -481,6 +541,9 @@ async function bootstrapData() {
       transcodeAvailable: Boolean(c.transcode_available ?? c.media?.transcode),
       sonosAvailable: Boolean(c.outputs?.sonos_available),
       castAvailable: Boolean(c.outputs?.cast_available),
+      relayAvailable: Boolean(c.outputs?.relay_available),
+      streamReady: Boolean(c.outputs?.stream_ready ?? c.audio_plane?.stream_base_configured),
+      allowLanPlayback: Boolean(c.allow_lan_playback ?? c.security?.allow_lan_playback),
     });
   }
   if (statRes.status === 'fulfilled' && statRes.value) {
@@ -489,6 +552,12 @@ async function bootstrapData() {
   if (outRes.status === 'fulfilled' && outRes.value) {
     actions.setOutputs(outRes.value);
     engine.setMonitorMuted(Boolean(outRes.value.monitor_muted));
+  }
+  if (savedFolder.status === 'fulfilled' && savedFolder.value) {
+    actions.setSavedLocalFolder({ name: savedFolder.value.name, savedAt: savedFolder.value.savedAt });
+  }
+  if (engine.supportsSinkId()) {
+    refreshBrowserAudioDevices(false);
   }
 
   renderAuthBadge(document.getElementById('auth-slot'), ctx);
@@ -504,6 +573,8 @@ export const ctx = {
   loadDemoMix,
   openLocalFolderPicker,
   openLocalFilePicker,
+  reconnectSavedFolder,
+  clearLocalLibrary,
   enqueueTrack: (track) => actions.enqueueTrack(track),
   openCrate,
   toggleMidiLearn: () => {
@@ -563,6 +634,7 @@ function init() {
     renderToasts();
     syncThemeSwitcher();
     renderAuthBadge(document.getElementById('auth-slot'), ctx);
+    updateOutputsInPlace();
   });
 
   startSseSubscription();

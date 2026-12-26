@@ -98,7 +98,7 @@ func DefaultFFmpegArgs(ffmpegBin string, sampleRate, channels int, format string
 	if ffmpegBin == "" {
 		ffmpegBin = "ffmpeg"
 	}
-	return []string{
+	args := []string{
 		ffmpegBin,
 		"-nostdin",
 		"-hide_banner",
@@ -115,11 +115,18 @@ func DefaultFFmpegArgs(ffmpegBin string, sampleRate, channels int, format string
 		"-minrate", fmt.Sprintf("%dk", bitrateKbps),
 		"-maxrate", fmt.Sprintf("%dk", bitrateKbps),
 		"-bufsize", fmt.Sprintf("%dk", bitrateKbps*2),
+	}
+	if sampleRate > 48000 {
+		// Standard MP3 / Sonos S1 / Chromecast cap at 48 kHz; resample 88.2/96 kHz studio interfaces cleanly.
+		args = append(args, "-ar", "44100")
+	}
+	args = append(args,
 		"-write_xing", "0",
 		"-flush_packets", "1",
 		"-f", "mp3",
 		"pipe:1",
-	}
+	)
+	return args
 }
 
 func defaultProcessFactory(argv []string) (RelayProcess, error) {
@@ -216,9 +223,18 @@ func NewRelayManager(tokens *TokenStore, cfg RelayConfig) *RelayManager {
 	}
 }
 
+func isSupportedRelaySampleRate(sr int) bool {
+	switch sr {
+	case 16000, 22050, 24000, 32000, 44100, 48000, 88200, 96000:
+		return true
+	default:
+		return false
+	}
+}
+
 // Start stops any prior session and starts a new live s16le PCM->MP3 relay session.
 func (m *RelayManager) Start(ctx context.Context, sampleRate, channels int, format, targetID string) (*RelaySessionInfo, error) {
-	if sampleRate != 44100 && sampleRate != 48000 {
+	if !isSupportedRelaySampleRate(sampleRate) {
 		return nil, fmt.Errorf("%w: unsupported sample rate %d", ErrInvalidFormat, sampleRate)
 	}
 	if channels != 2 {
