@@ -1,0 +1,233 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestLoadDefaultsAndEnvFlags(t *testing.T) {
+	t.Setenv("PORT", "")
+	t.Setenv("DJAYJAY_MODE", "")
+	t.Setenv("DJAYJAY_LISTEN_ADDR", "")
+	t.Setenv("DJAYJAY_AUTH_MODE", "")
+	t.Setenv("DJAYJAY_DISABLE_FFMPEG", "true")
+
+	cfg, err := Load(nil)
+	if err != nil {
+		t.Fatalf("Load(nil) error = %v", err)
+	}
+	if cfg.Mode != "local" {
+		t.Fatalf("Mode = %q, want local", cfg.Mode)
+	}
+	if cfg.ListenAddr != "127.0.0.1:8888" {
+		t.Fatalf("ListenAddr = %q, want 127.0.0.1:8888", cfg.ListenAddr)
+	}
+	if cfg.AuthMode != "none" {
+		t.Fatalf("AuthMode = %q, want none", cfg.AuthMode)
+	}
+	if cfg.BasePath != "/" {
+		t.Fatalf("BasePath = %q, want /", cfg.BasePath)
+	}
+
+	// Env + CLI flag overrides.
+	t.Setenv("PORT", "9090")
+	t.Setenv("DJAYJAY_MODE", "cloud")
+	t.Setenv("DJAYJAY_AUTH_MODE", "token")
+	t.Setenv("DJAYJAY_AUTH_TOKEN", "0123456789abcdef0123")
+	t.Setenv("DJAYJAY_ALLOWED_EMAILS", "alice@example.com, bob@example.org")
+
+	cfg, err = Load([]string{"-base-path", "soundhub/", "-cache-max-bytes", "4096"})
+	if err != nil {
+		t.Fatalf("Load(flags) error = %v", err)
+	}
+	if cfg.ListenAddr != ":9090" {
+		t.Fatalf("ListenAddr = %q, want :9090", cfg.ListenAddr)
+	}
+	if cfg.StreamListenAddr != "" {
+		t.Fatalf("StreamListenAddr in cloud mode = %q, want empty", cfg.StreamListenAddr)
+	}
+	if cfg.BasePath != "/soundhub" {
+		t.Fatalf("BasePath = %q, want /soundhub", cfg.BasePath)
+	}
+	if cfg.CacheMaxBytes != 4096 {
+		t.Fatalf("CacheMaxBytes = %d, want 4096", cfg.CacheMaxBytes)
+	}
+	if len(cfg.AllowedEmails) != 2 || cfg.AllowedEmails[1] != "bob@example.org" {
+		t.Fatalf("AllowedEmails = %v", cfg.AllowedEmails)
+	}
+}
+
+func TestValidateFailClosedNonLoopbackAndAuth(t *testing.T) {
+	tests := []struct {
+		name    string
+		cfg     Config
+		wantErr bool
+	}{
+		{
+			name: "loopback_none_ok",
+			cfg: Config{
+				Mode:          "local",
+				ListenAddr:    "127.0.0.1:8888",
+				AuthMode:      "none",
+				DisableFFmpeg: true,
+			},
+			wantErr: false,
+		},
+		{
+			name: "localhost_none_ok",
+			cfg: Config{
+				Mode:          "local",
+				ListenAddr:    "localhost:8888",
+				AuthMode:      "none",
+				DisableFFmpeg: true,
+			},
+			wantErr: false,
+		},
+		{
+			name: "ipv6_loopback_none_ok",
+			cfg: Config{
+				Mode:          "local",
+				ListenAddr:    "[::1]:8888",
+				AuthMode:      "none",
+				DisableFFmpeg: true,
+			},
+			wantErr: false,
+		},
+		{
+			name: "wildcard_none_fail_closed",
+			cfg: Config{
+				Mode:          "local",
+				ListenAddr:    "0.0.0.0:8888",
+				AuthMode:      "none",
+				DisableFFmpeg: true,
+			},
+			wantErr: true,
+		},
+		{
+			name: "port_only_none_fail_closed",
+			cfg: Config{
+				Mode:          "local",
+				ListenAddr:    ":8888",
+				AuthMode:      "none",
+				DisableFFmpeg: true,
+			},
+			wantErr: true,
+		},
+		{
+			name: "wildcard_none_public_demo_allowed",
+			cfg: Config{
+				Mode:            "cloud",
+				ListenAddr:      ":8080",
+				AuthMode:        "none",
+				AllowPublicDemo: true,
+				DisableFFmpeg:   true,
+			},
+			wantErr: false,
+		},
+		{
+			name: "short_token_rejected",
+			cfg: Config{
+				Mode:          "local",
+				ListenAddr:    "0.0.0.0:8888",
+				AuthMode:      "token",
+				AuthToken:     "short",
+				DisableFFmpeg: true,
+			},
+			wantErr: true,
+		},
+		{
+			name: "valid_token_accepted",
+			cfg: Config{
+				Mode:          "cloud",
+				ListenAddr:    ":8080",
+				AuthMode:      "token",
+				AuthToken:     "0123456789abcdef",
+				DisableFFmpeg: true,
+			},
+			wantErr: false,
+		},
+		{
+			name: "google_oauth_missing_creds",
+			cfg: Config{
+				Mode:          "cloud",
+				ListenAddr:    ":8080",
+				AuthMode:      "google-oauth",
+				DisableFFmpeg: true,
+			},
+			wantErr: true,
+		},
+		{
+			name: "iap_missing_audience",
+			cfg: Config{
+				Mode:          "cloud",
+				ListenAddr:    ":8080",
+				AuthMode:      "iap",
+				DisableFFmpeg: true,
+			},
+			wantErr: true,
+		},
+		{
+			name: "invalid_trusted_proxy_cidr",
+			cfg: Config{
+				Mode:              "local",
+				ListenAddr:        "127.0.0.1:8888",
+				AuthMode:          "none",
+				TrustedProxyCIDRs: []string{"not-a-cidr"},
+				DisableFFmpeg:     true,
+			},
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.cfg.Validate()
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("Validate() err = %v, wantErr = %v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestValidateFFmpegCheck(t *testing.T) {
+	// Empty PATH: EnableTranscode=true & DisableFFmpeg=false must fail.
+	t.Setenv("PATH", t.TempDir())
+	cfg := Config{
+		Mode:            "local",
+		ListenAddr:      "127.0.0.1:8888",
+		AuthMode:        "none",
+		EnableTranscode: true,
+		DisableFFmpeg:   false,
+	}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected error when ffmpeg missing and EnableTranscode=true")
+	}
+
+	// DisableFFmpeg=true bypasses PATH check and forces EnableTranscode=false.
+	cfg.DisableFFmpeg = true
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate() with DisableFFmpeg=true failed: %v", err)
+	}
+	if cfg.EnableTranscode {
+		t.Fatal("expected EnableTranscode to be forced false when DisableFFmpeg=true")
+	}
+
+	// Fake executable ffmpeg in temp PATH succeeds.
+	binDir := t.TempDir()
+	fakeFFmpeg := filepath.Join(binDir, "ffmpeg")
+	if err := os.WriteFile(fakeFFmpeg, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatalf("write fake ffmpeg: %v", err)
+	}
+	t.Setenv("PATH", binDir)
+	cfg = Config{
+		Mode:            "local",
+		ListenAddr:      "127.0.0.1:8888",
+		AuthMode:        "none",
+		EnableTranscode: true,
+		DisableFFmpeg:   false,
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate() with fake ffmpeg failed: %v", err)
+	}
+}

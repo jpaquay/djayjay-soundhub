@@ -1,0 +1,108 @@
+# ==============================================================================
+# Google Cloud Run Service Manifest — DJayJay SoundHub (by netdev)
+#
+# Region: europe-west1
+# Placeholders (substitute at deploy time; never commit real IDs/secrets):
+#   <PROJECT_ID>   - Target GCP project ID
+#   __IMAGE_URL__  - Artifact Registry image URI (e.g. europe-west1-docker.pkg.dev/<PROJECT_ID>/djayjay/soundhub:latest)
+#   <GCS_BUCKET>   - Optional GCS media bucket name
+#
+# Secret Manager references (sm://<PROJECT_ID>/<secret-name>):
+#   sm://<PROJECT_ID>/djayjay-session-secret
+#   sm://<PROJECT_ID>/djayjay-stream-token-secret
+#   sm://<PROJECT_ID>/djayjay-google-client-id
+#   sm://<PROJECT_ID>/djayjay-google-client-secret
+# ==============================================================================
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: djayjay-soundhub
+  labels:
+    cloud.googleapis.com/location: europe-west1
+    app: djayjay-soundhub
+  annotations:
+    run.googleapis.com/ingress: all
+    run.googleapis.com/launch-stage: GA
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/minScale: "0"
+        autoscaling.knative.dev/maxScale: "1"
+        run.googleapis.com/execution-environment: gen2
+        run.googleapis.com/sessionAffinity: "true"
+        run.googleapis.com/cpu-throttling: "false"
+        run.googleapis.com/startup-cpu-boost: "true"
+    spec:
+      containerConcurrency: 100
+      timeoutSeconds: 3600
+      serviceAccountName: djayjay-runner@<PROJECT_ID>.iam.gserviceaccount.com
+      containers:
+        - image: __IMAGE_URL__
+          ports:
+            - name: http1
+              containerPort: 8888
+          resources:
+            limits:
+              cpu: 1000m
+              memory: 512Mi
+          env:
+            - name: DJAYJAY_ENV
+              value: "prod"
+            - name: DJAYJAY_MODE
+              value: "cloud"
+            - name: DJAYJAY_STREAM_PORT
+              value: "0"
+            - name: DJAYJAY_AUTH_MODE
+              value: "google-oauth"
+            - name: DJAYJAY_REQUIRE_AUTH
+              value: "true"
+            - name: DJAYJAY_PUBLIC_BASE_URL
+              value: "https://soundhub.example.com"
+            - name: DJAYJAY_GOOGLE_REDIRECT_URL
+              value: "https://soundhub.example.com/auth/callback"
+            - name: DJAYJAY_ALLOWED_USERS
+              value: "alice@example.com"
+            - name: DJAYJAY_MEDIA_SOURCE
+              value: "gcs"
+            - name: DJAYJAY_GCS_BUCKET
+              value: "<GCS_BUCKET>"
+            - name: DJAYJAY_GCP_PROJECT
+              value: "<PROJECT_ID>"
+            - name: DJAYJAY_GCP_REGION
+              value: "europe-west1"
+            - name: DJAYJAY_DATA_DIR
+              value: "/tmp/djayjay-data"
+            - name: DJAYJAY_CACHE_DIR
+              value: "/tmp/djayjay-cache"
+            - name: DJAYJAY_SESSION_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: sm://<PROJECT_ID>/djayjay-session-secret
+                  key: latest
+            - name: DJAYJAY_STREAM_TOKEN_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: sm://<PROJECT_ID>/djayjay-stream-token-secret
+                  key: latest
+            - name: DJAYJAY_GOOGLE_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: sm://<PROJECT_ID>/djayjay-google-client-id
+                  key: latest
+            - name: DJAYJAY_GOOGLE_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: sm://<PROJECT_ID>/djayjay-google-client-secret
+                  key: latest
+          startupProbe:
+            httpGet:
+              path: /api/status
+              port: 8888
+            periodSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /api/status
+              port: 8888
+            periodSeconds: 30

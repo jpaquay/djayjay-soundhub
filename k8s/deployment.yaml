@@ -1,0 +1,134 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: djayjay-soundhub
+  namespace: djayjay-soundhub
+  labels:
+    app: djayjay-soundhub
+    app.kubernetes.io/name: djayjay-soundhub
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: djayjay-soundhub
+  template:
+    metadata:
+      labels:
+        app: djayjay-soundhub
+        app.kubernetes.io/name: djayjay-soundhub
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: djayjay-soundhub
+          image: ghcr.io/jpaquay/djayjay-soundhub:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8888
+              protocol: TCP
+            - name: stream
+              containerPort: 8889
+              protocol: TCP
+          env:
+            - name: DJAYJAY_ENV
+              value: "prod"
+            - name: DJAYJAY_MODE
+              value: "local"
+            - name: DJAYJAY_PORT
+              value: "8888"
+            - name: DJAYJAY_STREAM_PORT
+              value: "8889"
+            - name: DJAYJAY_AUTH_MODE
+              value: "google-oauth"
+            - name: DJAYJAY_REQUIRE_AUTH
+              value: "true"
+            - name: DJAYJAY_PUBLIC_BASE_URL
+              value: "https://soundhub.example.com"
+            - name: DJAYJAY_GOOGLE_REDIRECT_URL
+              value: "https://soundhub.example.com/auth/callback"
+            - name: DJAYJAY_MEDIA_ROOT
+              value: "/music"
+            - name: DJAYJAY_DATA_DIR
+              value: "/data"
+            - name: DJAYJAY_CACHE_DIR
+              value: "/.cache"
+            - name: DJAYJAY_SESSION_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: djayjay-secrets
+                  key: session-secret
+            - name: DJAYJAY_GOOGLE_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: djayjay-secrets
+                  key: google-client-id
+                  optional: true
+            - name: DJAYJAY_GOOGLE_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: djayjay-secrets
+                  key: google-client-secret
+                  optional: true
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65532
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 1000m
+              memory: 512Mi
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: cache
+              mountPath: /.cache
+            - name: tmp
+              mountPath: /tmp
+            - name: music
+              mountPath: /music
+              readOnly: true
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 3
+            failureThreshold: 10
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 30
+      volumes:
+        - name: data
+          emptyDir: {}
+        - name: cache
+          emptyDir:
+            sizeLimit: 2Gi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi
+        - name: music
+          emptyDir: {}

@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: djayjay-soundhub
+  namespace: djayjay-soundhub
+  labels:
+    app: djayjay-soundhub
+    app.kubernetes.io/name: djayjay-soundhub
+spec:
+  type: ClusterIP
+  selector:
+    app: djayjay-soundhub
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+    - name: stream
+      port: 8889
+      targetPort: stream
+      protocol: TCP

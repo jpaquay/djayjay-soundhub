@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go-and-frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify go.mod
+        run: go mod verify
+
+      - name: Check gofmt
+        run: |
+          UNFORMATTED="$(gofmt -l cmd internal web)"
+          if [ -n "$UNFORMATTED" ]; then
+            echo "Unformatted Go files:"
+            echo "$UNFORMATTED"
+            exit 1
+          fi
+
+      - name: Run go vet
+        run: go vet ./...
+
+      - name: Run unit and integration tests with race detector
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race -count=1 ./...
+
+      - name: Run fuzz smoke tests
+        run: |
+          go test -fuzz=FuzzRedactTokens -fuzztime=5s ./internal/security/...
+          go test -fuzz=FuzzSafeRelPath -fuzztime=5s ./internal/security/...
+          go test -fuzz=FuzzParseAudioTags -fuzztime=5s ./internal/scanner/...
+
+      - name: Cross-compile static CGO_ENABLED=0 binaries (amd64 + arm64)
+        run: |
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /tmp/djayjay-linux-amd64 ./cmd/djayjay
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /tmp/djayjay-linux-arm64 ./cmd/djayjay
+          rm -f /tmp/djayjay-linux-amd64 /tmp/djayjay-linux-arm64
+
+      - name: Run frontend DSP, CSP & A11y checks
+        run: |
+          node scripts/verify_frontend.mjs
+          python3 scripts/check_csp_a11y.py
+
+      - name: Secret & OSS hygiene check
+        run: |
+          if git ls-files | grep -E '(^|/)\.env($|\.)' | grep -vx '\.env\.example'; then
+            echo "ERROR: Environment secret file tracked in git"
+            exit 1
+          fi
+          if git grep -nE -- '-----BEGIN (RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----|AIza[0-9A-Za-z_-]{35}|GOCSPX-[0-9A-Za-z_-]{20,}|gh[pousr]_[0-9A-Za-z]{20,}' -- .; then
+            echo "ERROR: Potential secret literal found in tracked files"
+            exit 1
+          fi

@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="glass">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0b1326">
+  <meta name="asset-v" content="__ASSET_V__">
+  <title>DJayJay SoundHub</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="./icons/app-icon.svg">
+  <link rel="stylesheet" href="./css/tokens.css?v=__ASSET_V__">
+  <link rel="stylesheet" href="./css/console.css?v=__ASSET_V__">
+  <link rel="stylesheet" href="./css/mobile.css?v=__ASSET_V__">
+  <link rel="stylesheet" href="./css/crate.css?v=__ASSET_V__">
+  <script src="./js/theme-init.js?v=__ASSET_V__"></script>
+  <script type="module" src="./js/main.js?v=__ASSET_V__"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <div class="app-shell">
+    <header class="app-header">
+      <div class="header-brand">
+        <span class="brand-mark" data-icon="disc" aria-hidden="true"></span>
+        <span class="brand-name">DJayJay<span class="brand-suffix"> SoundHub</span></span>
+      </div>
+
+      <div class="header-controls">
+        <div class="theme-switcher" role="group" aria-label="Theme switcher">
+          <button type="button" class="theme-btn active" data-theme-pick="glass" aria-pressed="true" aria-label="Atmospheric Glass theme" title="Atmospheric Glass">
+            <span class="btn-icon" data-icon="layers" aria-hidden="true"></span>
+            <span class="theme-btn-label">Glass</span>
+          </button>
+          <button type="button" class="theme-btn" data-theme-pick="oled" aria-pressed="false" aria-label="Midnight OLED theme" title="Midnight OLED">
+            <span class="btn-icon" data-icon="moon" aria-hidden="true"></span>
+            <span class="theme-btn-label">OLED</span>
+          </button>
+          <button type="button" class="theme-btn" data-theme-pick="daylight" aria-pressed="false" aria-label="Daylight Studio theme" title="Daylight Studio">
+            <span class="btn-icon" data-icon="sun" aria-hidden="true"></span>
+            <span class="theme-btn-label">Day</span>
+          </button>
+        </div>
+
+        <div id="auth-slot" class="auth-slot"></div>
+
+        <button id="btn-open-crate" class="btn btn-secondary btn-header" type="button" aria-haspopup="dialog" aria-controls="crate-dialog" aria-label="Open Crate and Local Files">
+          <span class="btn-icon" data-icon="search" aria-hidden="true"></span>
+          <span class="btn-label">Crate</span>
+          <kbd class="kbd-hint">Cmd+K</kbd>
+        </button>
+
+        <button id="btn-output-router" class="btn btn-secondary btn-header" type="button" popovertarget="output-popover" aria-haspopup="dialog" aria-label="Audio Outputs">
+          <span class="btn-icon" data-icon="speaker" aria-hidden="true"></span>
+          <span class="btn-label">Outputs</span>
+        </button>
+
+        <button id="btn-panic-mute" class="btn btn-danger btn-header" type="button" aria-pressed="false" title="Immediately mute all decks and hardware outputs" aria-label="Panic mute">
+          <span class="btn-icon" data-icon="panic" aria-hidden="true"></span>
+          <span class="btn-label">Panic mute</span>
+        </button>
+      </div>
+    </header>
+
+    <main id="main-content" class="app-main">
+      <section id="panel-console" class="tab-panel active" role="region" aria-label="DJ Booth" tabindex="0">
+        <div class="mobile-stage-tabs" role="tablist" aria-label="Mobile booth stage">
+          <button type="button" role="tab" class="stage-tab-btn active" aria-selected="true">Deck A</button>
+          <button type="button" role="tab" class="stage-tab-btn" aria-selected="false">Mixer</button>
+          <button type="button" role="tab" class="stage-tab-btn" aria-selected="false">Deck B</button>
+          <button type="button" role="tab" class="stage-tab-btn" aria-selected="false">Pads</button>
+          <button type="button" role="tab" class="stage-tab-btn" aria-selected="false">Crate</button>
+          <button type="button" role="tab" class="stage-tab-btn" aria-selected="false">Auto</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <input id="local-file-input" type="file" accept="audio/*,.mp3,.flac,.wav,.ogg,.opus,.m4a,.aac,.aiff,.aif" multiple hidden>
+  <div id="output-popover" popover="auto" class="output-popover" aria-label="Audio output routing"></div>
+  <dialog id="crate-dialog" class="crate-dialog" aria-label="SoundHub Crate and Local Loader"></dialog>
+  <div id="drop-overlay" class="drop-overlay" hidden>
+    <div class="drop-overlay-card">
+      <h2 class="panel-card-title">Drop audio files to load into DJayJay SoundHub</h2>
+      <p class="deck-track-artist">MP3, FLAC, WAV, OGG, Opus, M4A, AAC supported locally in your browser.</p>
+    </div>
+  </div>
+  <div id="live-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+  <div id="toast-region" class="toast-region" role="status" aria-live="polite"></div>
+</body>
+</html>

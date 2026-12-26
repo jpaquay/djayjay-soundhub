@@ -1,0 +1,19 @@
+{
+  "name": "DJayJay SoundHub",
+  "short_name": "DJayJay",
+  "description": "Zero-setup dual-deck Web Audio DJ booth with LR4 Kill EQ, 4-band Stem EQ, RGB beatgrid waveforms, Demo Synth, and Local Folder playback.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b1326",
+  "theme_color": "#0b1326",
+  "icons": [
+    {
+      "src": "./icons/app-icon.svg",
+      "sizes": "192x192 512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

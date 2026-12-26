@@ -1,0 +1,25 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: djayjay-soundhub
+  namespace: djayjay-soundhub
+  labels:
+    app: djayjay-soundhub
+    app.kubernetes.io/name: djayjay-soundhub
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: soundhub.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: djayjay-soundhub
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - soundhub.example.com
+      secretName: djayjay-soundhub-tls

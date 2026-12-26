@@ -1,0 +1,86 @@
+/* DJayJay SoundHub — Instant Crate Dialog, Local Files, Harmonic Match & Cards */
+
+.crate-dialog {
+  width: min(780px, calc(100vw - 24px));
+  max-height: min(84dvh, 740px);
+  padding: 0;
+  border: 1px solid var(--border-modal);
+  border-radius: var(--r-lg);
+  background: var(--surface-highest);
+  color: var(--text-0);
+  box-shadow: var(--shadow-elevated);
+  overflow: hidden;
+}
+
+.crate-dialog::backdrop {
+  background: rgba(6, 14, 32, 0.72);
+  backdrop-filter: blur(8px);
+}
+
+.crate-dialog-inner {
+  display: flex;
+  flex-direction: column;
+  max-height: min(84dvh, 740px);
+}
+
+.crate-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.crate-dialog-body {
+  padding: 12px 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.crate-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.crate-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  background: var(--surface-lowest);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+
+.crate-row:hover {
+  background: var(--surface-high);
+}
+
+.crate-row.active {
+  border-color: var(--accent);
+  background: var(--deck-a-soft);
+}
+
+.crate-row.harmonic-glow {
+  border-left: 3px solid var(--status-live);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .crate-dialog::backdrop {
+    backdrop-filter: none;
+    background: rgba(6, 14, 32, 0.92);
+  }
+}
+
+@media (max-width: 767px) {
+  .crate-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

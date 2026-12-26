@@ -1,0 +1,363 @@
+const VALID_THEMES = new Set(['glass', 'oled', 'daylight']);
+const VALID_DENSITIES = new Set(['pro', 'party', 'automix']);
+const VALID_MOBILE_STAGES = new Set(['deckA', 'mixer', 'deckB', 'pads', 'crate', 'auto']);
+
+function readInitialTheme() {
+  if (typeof document !== 'undefined') {
+    const attr = document.documentElement.getAttribute('data-theme');
+    if (attr && VALID_THEMES.has(attr)) {
+      return attr;
+    }
+  }
+  return 'glass';
+}
+
+function createDeckState(id) {
+  return {
+    id,
+    track: null,
+    trackId: null,
+    source: 'none', // 'demo' | 'local_file' | 'library' | 'none'
+    title: 'No track loaded',
+    artist: 'Load Demo Mix, Local Folder, or Crate',
+    album: '',
+    durationSec: 0,
+    positionSec: 0,
+    playing: false,
+    cueSec: 0,
+    bpm: 120,
+    effectiveBpm: 120,
+    tempoPct: 0,
+    keyCamelot: '',
+    keyLock: false,
+    quantize: true,
+    slip: false,
+    sync: false,
+    deckLock: false,
+    loopActive: false,
+    loopBeats: 4,
+    loopRollActive: false,
+    beatJumpBeats: 4,
+    replayGainDb: 0,
+    lufsIntegrated: -14,
+    gain: 1,
+    eqHigh: 1,
+    eqMid: 1,
+    eqLow: 1,
+    filter: 0,
+    stems: {
+      vocals: 1,
+      drums: 1,
+      bass: 1,
+      harmonics: 1,
+    },
+    hotCues: Array(8).fill(null),
+    playableReason: 'native',
+    loading: false,
+    error: null,
+  };
+}
+
+let toastSeq = 0;
+
+let state = {
+  theme: readInitialTheme(),
+  density: 'pro',
+  mobileStage: 'deckA',
+  waveZoomSec: 8,
+  autoGainTargetLufs: -14,
+  auth: {
+    mode: 'none',
+    configured: false,
+    authenticated: false,
+    allowPublicDemo: false,
+    user: null,
+  },
+  capabilities: {
+    localLibrary: false,
+    gcsLibrary: false,
+    transcodeAvailable: false,
+    sonosAvailable: false,
+    castAvailable: false,
+    midiSupported: typeof navigator !== 'undefined' && typeof navigator.requestMIDIAccess === 'function',
+    workletSupported: typeof window !== 'undefined' && typeof window.AudioWorkletNode === 'function',
+  },
+  status: {},
+  outputs: {
+    active_family: 'browser',
+    active_target_id: null,
+    active_mode: 'direct',
+    monitor_muted: false,
+    sonos_rooms: [],
+    cast_devices: [],
+    warnings: [],
+    ipDriftWarning: null,
+  },
+  decks: {
+    A: createDeckState('A'),
+    B: createDeckState('B'),
+  },
+  crossfader: 0.5,
+  crossfaderMode: 'smooth',
+  masterVolume: 0.85,
+  limiterReductionDb: 0,
+  analysisCache: new Map(),
+  demoTracks: [],
+  localFiles: [],
+  libraryTracks: [],
+  crates: [],
+  crate: {
+    open: false,
+    query: '',
+    source: 'all',
+    harmonicOnly: false,
+    items: [],
+    queue: [],
+  },
+  midiConnected: false,
+  midiName: '',
+  midiLearnTarget: null,
+  toasts: [],
+  announcement: '',
+};
+
+const listeners = new Set();
+
+function emit() {
+  for (const fn of listeners) {
+    fn(state);
+  }
+}
+
+export const store = {
+  getState() {
+    return state;
+  },
+
+  setState(patch) {
+    state = { ...state, ...patch };
+    emit();
+  },
+
+  subscribe(listener) {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  },
+};
+
+export const actions = {
+  setTheme(theme) {
+    const next = VALID_THEMES.has(theme) ? theme : 'glass';
+    if (typeof document !== 'undefined') {
+      document.documentElement.setAttribute('data-theme', next);
+      const meta = document.querySelector('meta[name="color-scheme"]');
+      if (meta) {
+        meta.setAttribute('content', next === 'daylight' ? 'light' : 'dark');
+      }
+      try {
+        window.localStorage.setItem('djayjay_theme', next);
+      } catch {
+        // ignore
+      }
+      window.dispatchEvent(new CustomEvent('themechange', { detail: { theme: next } }));
+    }
+    store.setState({ theme: next });
+    const labels = {
+      glass: 'Atmospheric Glass',
+      oled: 'Midnight OLED',
+      daylight: 'Daylight Studio',
+    };
+    actions.announce(`Theme switched to ${labels[next] || next}`);
+  },
+
+  setDensity(density) {
+    if (!VALID_DENSITIES.has(density) || state.density === density) {
+      return;
+    }
+    store.setState({ density });
+    actions.announce(`Console density set to ${density}`);
+  },
+
+  setMobileStage(stage) {
+    if (!VALID_MOBILE_STAGES.has(stage) || state.mobileStage === stage) {
+      return;
+    }
+    store.setState({ mobileStage: stage });
+    actions.announce(`Mobile stage switched to ${stage}`);
+  },
+
+  setWaveZoomSec(sec) {
+    const next = sec === 4 || sec === 8 || sec === 16 ? sec : 8;
+    store.setState({ waveZoomSec: next });
+  },
+
+  setAutoGainTargetLufs(target) {
+    const next = target === -9 ? -9 : -14;
+    store.setState({ autoGainTargetLufs: next });
+  },
+
+  setAuth(authPatch) {
+    store.setState({
+      auth: { ...state.auth, ...(authPatch || {}) },
+    });
+  },
+
+  setCapabilities(capabilities) {
+    store.setState({
+      capabilities: { ...state.capabilities, ...(capabilities || {}) },
+    });
+  },
+
+  setStatus(status) {
+    store.setState({ status: { ...state.status, ...(status || {}) } });
+  },
+
+  setOutputs(outputs) {
+    store.setState({
+      outputs: { ...state.outputs, ...(outputs || {}) },
+    });
+  },
+
+  updateDeck(deckId, patch) {
+    const key = deckId === 'B' ? 'B' : 'A';
+    const prev = state.decks[key];
+    const nextStems = patch && patch.stems
+      ? { ...prev.stems, ...patch.stems }
+      : prev.stems;
+    store.setState({
+      decks: {
+        ...state.decks,
+        [key]: {
+          ...prev,
+          ...(patch || {}),
+          stems: nextStems,
+        },
+      },
+    });
+  },
+
+  setCrossfader(val) {
+    const num = Math.min(1, Math.max(0, Number(val)));
+    if (!Number.isFinite(num)) return;
+    store.setState({ crossfader: num });
+  },
+
+  setCrossfaderMode(mode) {
+    store.setState({ crossfaderMode: String(mode || 'smooth') });
+  },
+
+  setMasterVolume(val) {
+    const num = Math.min(1.5, Math.max(0, Number(val)));
+    if (!Number.isFinite(num)) return;
+    store.setState({ masterVolume: num });
+  },
+
+  setLimiterReductionDb(db) {
+    store.setState({ limiterReductionDb: Number(db) || 0 });
+  },
+
+  cacheAnalysis(trackId, data) {
+    if (trackId == null) return;
+    const next = new Map(state.analysisCache);
+    next.set(String(trackId), data);
+    store.setState({ analysisCache: next });
+  },
+
+  getCachedAnalysis(trackId) {
+    if (trackId == null) return null;
+    return state.analysisCache.get(String(trackId)) || null;
+  },
+
+  setDemoTracks(tracks) {
+    store.setState({ demoTracks: Array.isArray(tracks) ? tracks : [] });
+  },
+
+  setLocalFiles(files) {
+    store.setState({ localFiles: Array.isArray(files) ? files : [] });
+  },
+
+  setCrates(crates) {
+    store.setState({ crates: Array.isArray(crates) ? crates : [] });
+  },
+
+  setCrateOpen(open) {
+    store.setState({
+      crate: { ...state.crate, open: Boolean(open) },
+    });
+  },
+
+  setCrateQuery(query) {
+    store.setState({
+      crate: { ...state.crate, query: String(query || '') },
+    });
+  },
+
+  setCrateFilter(patch) {
+    store.setState({
+      crate: { ...state.crate, ...(patch || {}) },
+    });
+  },
+
+  setCrateItems(items) {
+    store.setState({
+      crate: { ...state.crate, items: Array.isArray(items) ? items : [] },
+    });
+  },
+
+  enqueueTrack(track) {
+    if (!track) return;
+    store.setState({
+      crate: {
+        ...state.crate,
+        queue: [...state.crate.queue, track],
+      },
+    });
+  },
+
+  dequeueTrack(index) {
+    const nextQueue = state.crate.queue.filter((_, idx) => idx !== index);
+    store.setState({
+      crate: { ...state.crate, queue: nextQueue },
+    });
+  },
+
+  clearQueue() {
+    store.setState({
+      crate: { ...state.crate, queue: [] },
+    });
+  },
+
+  pushToast(message, kind = 'info', timeoutMs = 4500) {
+    const id = ++toastSeq;
+    const item = {
+      id,
+      kind: kind === 'live' || kind === 'alert' ? kind : 'info',
+      message: String(message || ''),
+      timeoutMs,
+    };
+    store.setState({ toasts: [...state.toasts, item] });
+    if (timeoutMs > 0 && typeof setTimeout === 'function') {
+      setTimeout(() => actions.dismissToast(id), timeoutMs);
+    }
+    return id;
+  },
+
+  dismissToast(id) {
+    store.setState({
+      toasts: state.toasts.filter((t) => t.id !== id),
+    });
+  },
+
+  announce(message) {
+    const msg = String(message || '').trim();
+    if (!msg) return;
+    store.setState({ announcement: msg });
+    if (typeof document !== 'undefined') {
+      const region = document.getElementById('live-announcer');
+      if (region) {
+        region.textContent = '';
+        region.textContent = msg;
+      }
+    }
+  },
+};

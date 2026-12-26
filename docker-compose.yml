@@ -1,0 +1,43 @@
+services:
+  djayjay:
+    build:
+      context: .
+      target: full
+    image: djayjay-soundhub:local
+    container_name: djayjay-soundhub
+    user: "65532:65532"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    ports:
+      - "127.0.0.1:8888:8888"
+      - "127.0.0.1:8889:8889"
+    environment:
+      DJAYJAY_ENV: local
+      DJAYJAY_MODE: local
+      DJAYJAY_PORT: "8888"
+      DJAYJAY_STREAM_PORT: "8889"
+      DJAYJAY_MEDIA_SOURCE: local
+      DJAYJAY_MEDIA_ROOT: /music
+      DJAYJAY_DATA_DIR: /data
+      DJAYJAY_CACHE_DIR: /.cache
+      DJAYJAY_LOG_LEVEL: info
+    volumes:
+      - ./music:/music:ro
+      - djayjay_data:/data
+      - djayjay_cache:/.cache
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8888/healthz"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    restart: unless-stopped
+
+volumes:
+  djayjay_data:
+  djayjay_cache:
