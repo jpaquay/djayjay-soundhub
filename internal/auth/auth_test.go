@@ -723,7 +723,7 @@ func TestRequirePlaybackMutationLANBoundary(t *testing.T) {
 		AllowPublicDemo:   true,
 		AllowLANPlayback:  true,
 		TrustedProxyCIDRs: []string{"10.42.0.0/16", "127.0.0.1/32"},
-		LANAllowedCIDRs:   []string{"192.168.86.0/24", "100.64.0.0/10", "127.0.0.1/32"},
+		LANAllowedCIDRs:   []string{"192.168.10.0/24", "100.64.0.0/10", "127.0.0.1/32"},
 		AllowedEmails:     []string{"owner@example.com"},
 		DisableFFmpeg:     true,
 	})
@@ -747,7 +747,7 @@ func TestRequirePlaybackMutationLANBoundary(t *testing.T) {
 	// 1. Non-Tailscale LAN client via trusted proxy: playback allowed (IsAdmin=false), admin scan blocked (401).
 	reqLAN := httptest.NewRequest(http.MethodPost, "/api/outputs/volume", nil)
 	reqLAN.RemoteAddr = "10.42.0.5:41234"
-	reqLAN.Header.Set("X-Forwarded-For", "192.168.86.42")
+	reqLAN.Header.Set("X-Forwarded-For", "192.168.10.42")
 	recLAN := httptest.NewRecorder()
 	mux.ServeHTTP(recLAN, reqLAN)
 	if recLAN.Code != http.StatusOK {
@@ -764,7 +764,7 @@ func TestRequirePlaybackMutationLANBoundary(t *testing.T) {
 
 	reqLANScan := httptest.NewRequest(http.MethodPost, "/api/library/scan", nil)
 	reqLANScan.RemoteAddr = "10.42.0.5:41234"
-	reqLANScan.Header.Set("X-Forwarded-For", "192.168.86.42")
+	reqLANScan.Header.Set("X-Forwarded-For", "192.168.10.42")
 	recLANScan := httptest.NewRecorder()
 	mux.ServeHTTP(recLANScan, reqLANScan)
 	if recLANScan.Code != http.StatusUnauthorized {
@@ -784,7 +784,7 @@ func TestRequirePlaybackMutationLANBoundary(t *testing.T) {
 	// 3. Explicitly denied Tailscale identity on LAN: still blocked (403).
 	reqDenied := httptest.NewRequest(http.MethodPost, "/api/outputs/volume", nil)
 	reqDenied.RemoteAddr = "10.42.0.5:41234"
-	reqDenied.Header.Set("X-Forwarded-For", "192.168.86.42")
+	reqDenied.Header.Set("X-Forwarded-For", "192.168.10.42")
 	reqDenied.Header.Set("Tailscale-User-Login", "stranger@denied.test")
 	recDenied := httptest.NewRecorder()
 	mux.ServeHTTP(recDenied, reqDenied)
@@ -795,7 +795,7 @@ func TestRequirePlaybackMutationLANBoundary(t *testing.T) {
 	// 4. Direct untrusted remote addr spoofing X-Forwarded-For: blocked (401).
 	reqSpoof := httptest.NewRequest(http.MethodPost, "/api/outputs/volume", nil)
 	reqSpoof.RemoteAddr = "198.51.100.20:41234"
-	reqSpoof.Header.Set("X-Forwarded-For", "192.168.86.42")
+	reqSpoof.Header.Set("X-Forwarded-For", "192.168.10.42")
 	recSpoof := httptest.NewRecorder()
 	mux.ServeHTTP(recSpoof, reqSpoof)
 	if recSpoof.Code != http.StatusUnauthorized {
@@ -809,7 +809,7 @@ func TestRequirePlaybackMutationLANBoundary(t *testing.T) {
 		AuthMode:          "tailscale",
 		AllowLANPlayback:  true,
 		TrustedProxyCIDRs: []string{"10.42.0.0/16"},
-		LANAllowedCIDRs:   []string{"192.168.86.0/24"},
+		LANAllowedCIDRs:   []string{"192.168.10.0/24"},
 		DisableFFmpeg:     true,
 	})
 	if err != nil {
