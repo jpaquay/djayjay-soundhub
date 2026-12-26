@@ -125,12 +125,12 @@ func (s *Server) statusPayload(ctx context.Context) map[string]any {
 		"mode":            s.cfg.Mode,
 		"profile_backend": s.profileBackend(),
 		"scanning":        s.scanning.Load(),
-		"last_scan":   lastScan,
-		"library":     stats,
-		"cache":       cacheStats,
-		"relay":       relayStatus,
-		"sse_clients": sseClients,
-		"uptime_s":    int64(time.Since(s.startedAt).Seconds()),
+		"last_scan":       lastScan,
+		"library":         stats,
+		"cache":           cacheStats,
+		"relay":           relayStatus,
+		"sse_clients":     sseClients,
+		"uptime_s":        int64(time.Since(s.startedAt).Seconds()),
 	}
 }
 
