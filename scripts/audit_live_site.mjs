@@ -10,7 +10,7 @@ import process from 'node:process';
 import { pathToFileURL } from 'node:url';
 
 const DEFAULT_TIMEOUT_MS = 10_000;
-const DEFAULT_HEALTH_PATH = '/healthz';
+const DEFAULT_HEALTH_PATH = '/api/capabilities';
 const EVIL_ORIGIN = 'https://evil-origin.invalid';
 
 function normalizePath(rawPath) {
@@ -596,7 +596,7 @@ function usage() {
     '',
     'Options:',
     '  --base-url <url>       Base URL to audit (e.g. https://djay.netdev.be)',
-    '  --health-path <path>   Health endpoint path (default: /healthz)',
+    '  --health-path <path>   Health endpoint path (default: /api/capabilities)',
     '  --json                 Output machine-readable JSON',
     '  --markdown             Output a Markdown summary table',
     '  --timeout-ms <ms>      Per-request timeout in ms (default: 10000)',
