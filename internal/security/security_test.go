@@ -227,6 +227,20 @@ func TestCSRFMiddlewareWithBaseCloudRunGFE(t *testing.T) {
 			remote:   "169.254.1.2:44300",
 			wantCode: http.StatusForbidden,
 		},
+		{
+			name:     "loopback_http_audit_allowed_even_with_https_public_base",
+			origin:   "http://127.0.0.1:18889",
+			host:     "127.0.0.1:18889",
+			remote:   "127.0.0.1:54321",
+			wantCode: http.StatusNoContent,
+		},
+		{
+			name:     "localhost_http_audit_allowed_even_with_https_public_base",
+			origin:   "http://localhost:8888",
+			host:     "localhost:8888",
+			remote:   "127.0.0.1:54321",
+			wantCode: http.StatusNoContent,
+		},
 	}
 
 	for _, tc := range cases {
@@ -237,7 +251,9 @@ func TestCSRFMiddlewareWithBaseCloudRunGFE(t *testing.T) {
 			req.Host = tc.host
 			req.Header.Set("Origin", tc.origin)
 			req.Header.Set("Sec-Fetch-Site", "same-origin")
-			req.Header.Set("X-Forwarded-Proto", "https")
+			if !strings.HasPrefix(tc.host, "127.0.0.1") && !strings.HasPrefix(tc.host, "localhost") {
+				req.Header.Set("X-Forwarded-Proto", "https")
+			}
 			req.AddCookie(&http.Cookie{Name: "djayjay_session", Value: "abc"})
 			rec := httptest.NewRecorder()
 			mw.ServeHTTP(rec, req)

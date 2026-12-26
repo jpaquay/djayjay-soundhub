@@ -140,14 +140,6 @@ func originMatchesRequestWithBase(r *http.Request, rawOrigin string, trustedProx
 		return false
 	}
 
-	expectedScheme := "http"
-	if baseIsHTTPS || IsRequestHTTPS(r, trustedProxies) {
-		expectedScheme = "https"
-	}
-	if scheme != expectedScheme {
-		return false
-	}
-
 	expectedHost := SanitizeHostHeader(r.Host)
 	if IsTrustedProxy(r.RemoteAddr, trustedProxies) {
 		if fwdHost := SanitizeHostHeader(r.Header.Get("X-Forwarded-Host")); fwdHost != "" {
@@ -158,7 +150,28 @@ func originMatchesRequestWithBase(r *http.Request, rawOrigin string, trustedProx
 		return false
 	}
 
+	expectedScheme := "http"
+	if IsRequestHTTPS(r, trustedProxies) || (baseIsHTTPS && !isLoopbackHost(expectedHost)) {
+		expectedScheme = "https"
+	}
+	if scheme != expectedScheme {
+		return false
+	}
+
 	return strings.EqualFold(normalizeHostPort(u.Host, scheme), normalizeHostPort(expectedHost, expectedScheme))
+}
+
+func isLoopbackHost(hostPort string) bool {
+	host := strings.TrimSpace(hostPort)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // SanitizeHostHeader validates and returns the first host token from a Host or X-Forwarded-Host value.
