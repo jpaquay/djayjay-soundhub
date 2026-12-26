@@ -1001,3 +1001,232 @@ func TestPublicDemoReadOnlyAndCloudOAuthFlow(t *testing.T) {
 		t.Fatalf("denied OAuth user status=%d, want 403", resDenied.StatusCode)
 	}
 }
+
+func TestSecurityTxtAndCloudRunUserVsAdminAuth(t *testing.T) {
+	var idpEmail = "dj@example.com"
+	idpMux := http.NewServeMux()
+	idpMux.HandleFunc("/auth", func(w http.ResponseWriter, r *http.Request) {
+		state := r.URL.Query().Get("state")
+		cb := r.URL.Query().Get("redirect_uri")
+		http.Redirect(w, r, fmt.Sprintf("%s?code=authcode-123&state=%s", cb, state), http.StatusFound)
+	})
+	idpMux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token": "mock-access-" + idpEmail,
+			"token_type":   "Bearer",
+			"expires_in":   3600,
+		})
+	})
+	idpMux.HandleFunc("/userinfo", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"sub":            "sub-" + idpEmail,
+			"email":          idpEmail,
+			"email_verified": true,
+			"name":           idpEmail,
+		})
+	})
+	idpSrv := httptest.NewServer(idpMux)
+	defer idpSrv.Close()
+
+	baseEnv := newTestEnv(t, nil)
+	cfg := config.Config{
+		Mode:               "cloud",
+		ListenAddr:         ":8888",
+		AuthMode:           "google-oauth",
+		AllowPublicDemo:    true,
+		SessionSecret:      "0123456789abcdef0123456789abcdef",
+		GoogleClientID:     "client-id-123",
+		GoogleClientSecret: "client-secret-xyz",
+		GoogleAuthURL:      idpSrv.URL + "/auth",
+		GoogleTokenURL:     idpSrv.URL + "/token",
+		GoogleUserInfoURL:  idpSrv.URL + "/userinfo",
+		AdminEmails:        []string{"admin@example.com"},
+		PublicBaseURL:      "https://djay.netdev.be",
+		TrustedProxyCIDRs:  []string{"127.0.0.1/32"},
+		DisableFFmpeg:      true,
+	}
+
+	authImpl, err := auth.NewAuthenticator(&cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := NewServer(Dependencies{
+		Config:    &cfg,
+		Auth:      authImpl,
+		Bus:       baseEnv.bus,
+		Store:     baseEnv.store,
+		Provider:  baseEnv.provider,
+		Cache:     baseEnv.cache,
+		Tokens:    baseEnv.tokens,
+		Relay:     baseEnv.relay,
+		Router:    baseEnv.router,
+		StaticFS:  web.StaticFS,
+		ArtDir:    baseEnv.artDir,
+		MusicDirs: []string{baseEnv.musicDir},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. /.well-known/security.txt & HSTS preload + COOP + CORP + X-Frame-Options
+	recSec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recSec, httptest.NewRequest(http.MethodGet, "/.well-known/security.txt", nil))
+	if recSec.Code != http.StatusOK {
+		t.Fatalf("security.txt status=%d, want 200", recSec.Code)
+	}
+	if ct := recSec.Header().Get("Content-Type"); !strings.Contains(ct, "text/plain") {
+		t.Fatalf("security.txt content-type=%q", ct)
+	}
+	secBody := recSec.Body.String()
+	for _, want := range []string{
+		"Contact: mailto:security@netdev.be",
+		"Canonical: https://djay.netdev.be/.well-known/security.txt",
+		"Policy: https://github.com/jpaquay/djayjay-soundhub/blob/main/SECURITY.md",
+		"Expires: 2027-12-31T23:59:59Z",
+	} {
+		if !strings.Contains(secBody, want) {
+			t.Fatalf("security.txt missing %q in:\n%s", want, secBody)
+		}
+	}
+	if hsts := recSec.Header().Get("Strict-Transport-Security"); hsts != "max-age=63072000; includeSubDomains; preload" {
+		t.Fatalf("HSTS = %q", hsts)
+	}
+	if xfo := recSec.Header().Get("X-Frame-Options"); xfo != "DENY" {
+		t.Fatalf("X-Frame-Options = %q", xfo)
+	}
+	if coop := recSec.Header().Get("Cross-Origin-Opener-Policy"); coop != "same-origin-allow-popups" {
+		t.Fatalf("COOP = %q", coop)
+	}
+	if corp := recSec.Header().Get("Cross-Origin-Resource-Policy"); corp != "same-origin" {
+		t.Fatalf("CORP = %q", corp)
+	}
+
+	// 2. /api/capabilities exposes allow_public_demo
+	recCap := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recCap, httptest.NewRequest(http.MethodGet, "/api/capabilities", nil))
+	var capJSON struct {
+		AllowPublicDemo bool `json:"allow_public_demo"`
+	}
+	_ = json.NewDecoder(recCap.Body).Decode(&capJSON)
+	if !capJSON.AllowPublicDemo {
+		t.Fatal("expected allow_public_demo=true in /api/capabilities")
+	}
+
+	// 3. Unauthenticated Cloud Run GFE request to admin route -> 401 AND preserves HSTS!
+	reqUnauth := httptest.NewRequest(http.MethodPost, "/api/library/scan", strings.NewReader(`{}`))
+	reqUnauth.RemoteAddr = "169.254.1.2:44300"
+	reqUnauth.Host = "djay.netdev.be"
+	reqUnauth.Header.Set("Origin", "https://djay.netdev.be")
+	reqUnauth.Header.Set("Sec-Fetch-Site", "same-origin")
+	recUnauth := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recUnauth, reqUnauth)
+	if recUnauth.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated admin route = %d, want 401", recUnauth.Code)
+	}
+	if recUnauth.Header().Get("Strict-Transport-Security") != "max-age=63072000; includeSubDomains; preload" {
+		t.Fatalf("401 error response lost HSTS: %q", recUnauth.Header().Get("Strict-Transport-Security"))
+	}
+
+	// 4. End-to-end OAuth session on httptest.Server to verify user vs admin split & crate isolation
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	cfgLive := cfg
+	cfgLive.PublicBaseURL = ts.URL
+	cfgLive.GoogleRedirectURL = ts.URL + "/auth/callback"
+	authLive, err := auth.NewAuthenticator(&cfgLive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srvLive, err := NewServer(Dependencies{
+		Config:    &cfgLive,
+		Auth:      authLive,
+		Bus:       baseEnv.bus,
+		Store:     baseEnv.store,
+		Provider:  baseEnv.provider,
+		Cache:     baseEnv.cache,
+		Tokens:    baseEnv.tokens,
+		Relay:     baseEnv.relay,
+		Router:    baseEnv.router,
+		StaticFS:  web.StaticFS,
+		ArtDir:    baseEnv.artDir,
+		MusicDirs: []string{baseEnv.musicDir},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts.Config.Handler = srvLive.Handler()
+
+	loginClient := func(email string) *http.Client {
+		idpEmail = email
+		jar, _ := cookiejar.New(nil)
+		cl := &http.Client{Jar: jar}
+		res, err := cl.Get(ts.URL + "/auth/login")
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("login %s status=%d", email, res.StatusCode)
+		}
+		return cl
+	}
+
+	djClient := loginClient("dj@example.com")
+	adminClient := loginClient("admin@example.com")
+
+	postWithOrigin := func(cl *http.Client, urlStr, body string) (*http.Response, error) {
+		req, err := http.NewRequest(http.MethodPost, urlStr, strings.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", ts.URL)
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		return cl.Do(req)
+	}
+
+	// Non-admin user can create crate (201) & update analysis (200), but gets 403 on admin scan.
+	resCrate, err := postWithOrigin(djClient, ts.URL+"/api/crates", fmt.Sprintf(`{"name":"DJ Set","track_ids":[%d]}`, baseEnv.wavID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var crateOut struct {
+		ID    int64 `json:"id"`
+		Crate struct {
+			Owner string `json:"owner"`
+		} `json:"crate"`
+	}
+	_ = json.NewDecoder(resCrate.Body).Decode(&crateOut)
+	resCrate.Body.Close()
+	if resCrate.StatusCode != http.StatusCreated || crateOut.Crate.Owner != "dj@example.com" {
+		t.Fatalf("non-admin crate create failed: status=%d out=%+v", resCrate.StatusCode, crateOut)
+	}
+
+	// Anonymous demo visitor must NOT see dj@example.com's private crate.
+	resDemoCrates, _ := http.Get(ts.URL + "/api/crates")
+	var demoCrates struct {
+		Crates []catalog.Crate `json:"crates"`
+	}
+	_ = json.NewDecoder(resDemoCrates.Body).Decode(&demoCrates)
+	resDemoCrates.Body.Close()
+	for _, c := range demoCrates.Crates {
+		if c.ID == crateOut.ID {
+			t.Fatalf("demo visitor saw private crate %+v", c)
+		}
+	}
+
+	// Non-admin user gets 403 on admin route POST /api/library/scan.
+	resDJScan, _ := postWithOrigin(djClient, ts.URL+"/api/library/scan?sync=1", `{}`)
+	resDJScan.Body.Close()
+	if resDJScan.StatusCode != http.StatusForbidden {
+		t.Fatalf("non-admin POST /api/library/scan = %d, want 403", resDJScan.StatusCode)
+	}
+
+	// Admin user gets 200 on admin route POST /api/library/scan?sync=1.
+	resAdminScan, _ := postWithOrigin(adminClient, ts.URL+"/api/library/scan?sync=1", `{}`)
+	resAdminScan.Body.Close()
+	if resAdminScan.StatusCode != http.StatusOK {
+		t.Fatalf("admin POST /api/library/scan = %d, want 200", resAdminScan.StatusCode)
+	}
+}

@@ -36,6 +36,7 @@ func TestLoadDefaultsAndEnvFlags(t *testing.T) {
 	t.Setenv("DJAYJAY_AUTH_MODE", "token")
 	t.Setenv("DJAYJAY_AUTH_TOKEN", "0123456789abcdef0123")
 	t.Setenv("DJAYJAY_ALLOWED_EMAILS", "alice@example.com, bob@example.org")
+	t.Setenv("DJAYJAY_ADMIN_EMAILS", "admin@example.com")
 
 	cfg, err = Load([]string{"-base-path", "soundhub/", "-cache-max-bytes", "4096"})
 	if err != nil {
@@ -55,6 +56,9 @@ func TestLoadDefaultsAndEnvFlags(t *testing.T) {
 	}
 	if len(cfg.AllowedEmails) != 2 || cfg.AllowedEmails[1] != "bob@example.org" {
 		t.Fatalf("AllowedEmails = %v", cfg.AllowedEmails)
+	}
+	if len(cfg.AdminEmails) != 1 || cfg.AdminEmails[0] != "admin@example.com" {
+		t.Fatalf("AdminEmails = %v", cfg.AdminEmails)
 	}
 }
 

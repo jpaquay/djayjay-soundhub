@@ -31,6 +31,21 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleSecurityTxt(w http.ResponseWriter, r *http.Request) {
+	base := strings.TrimRight(strings.TrimSpace(s.cfg.PublicBaseURL), "/")
+	if base == "" {
+		base = "https://djay.netdev.be"
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	w.WriteHeader(http.StatusOK)
+	_, _ = fmt.Fprintf(
+		w,
+		"Contact: mailto:security@netdev.be\nCanonical: %s/.well-known/security.txt\nPolicy: https://github.com/jpaquay/djayjay-soundhub/blob/main/SECURITY.md\nExpires: 2027-12-31T23:59:59Z\n",
+		base,
+	)
+}
+
 func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 	var caps media.ProviderCaps
 	if s.provider != nil {
@@ -48,6 +63,7 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 		"version":             "2.0",
 		"mode":                s.cfg.Mode,
 		"asset_version":       s.static.BootVersion(),
+		"allow_public_demo":   s.cfg.AllowPublicDemo,
 		"local_library":       caps.Local,
 		"gcs_library":         caps.GCS,
 		"transcode_available": caps.Transcode,
@@ -334,8 +350,11 @@ func (s *Server) handleLibraryScan(w http.ResponseWriter, r *http.Request) {
 
 func crateOwnerFromRequest(r *http.Request) string {
 	p, ok := auth.PrincipalFromContext(r.Context())
-	if !ok || p == nil || p.AuthMethod == "none" || p.AuthMethod == "demo" {
+	if !ok || p == nil || p.AuthMethod == "none" {
 		return ""
+	}
+	if p.AuthMethod == "demo" {
+		return "demo"
 	}
 	if p.Email != "" {
 		return p.Email

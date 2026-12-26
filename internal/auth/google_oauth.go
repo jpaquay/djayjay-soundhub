@@ -34,18 +34,20 @@ const (
 
 // GoogleOAuthConfig configures Authorization Code + PKCE S256 login.
 type GoogleOAuthConfig struct {
-	ClientID       string
-	ClientSecret   string
-	RedirectURL    string
-	PublicBaseURL  string
-	BasePath       string
-	AuthURL        string
-	TokenURL       string
-	UserInfoURL    string
-	RevokeURL      string
-	MasterSecret   []byte
-	Allowlist      emailAllowlist
-	TrustedProxies []*net.IPNet
+	ClientID        string
+	ClientSecret    string
+	RedirectURL     string
+	PublicBaseURL   string
+	BasePath        string
+	AuthURL         string
+	TokenURL        string
+	UserInfoURL     string
+	RevokeURL       string
+	MasterSecret    []byte
+	Allowlist       emailAllowlist
+	AdminAllowlist  emailAllowlist
+	AllowPublicDemo bool
+	TrustedProxies  []*net.IPNet
 }
 
 // GoogleOAuthSession holds the encrypted user session stored in the cookie.
@@ -164,7 +166,7 @@ func (g *GoogleOAuth) Authenticate(r *http.Request) (*Principal, bool) {
 	if sess.AccessToken == "" || sess.ExpiresAt <= g.now().UTC().Unix()+30 {
 		return nil, false
 	}
-	if !g.cfg.Allowlist.allowed(sess.Email) {
+	if !g.isEmailAllowed(sess.Email) {
 		return nil, false
 	}
 	name := sess.Name
@@ -181,8 +183,25 @@ func (g *GoogleOAuth) Authenticate(r *http.Request) (*Principal, bool) {
 		Name:       name,
 		Picture:    sess.Picture,
 		AuthMethod: "google-oauth",
-		IsAdmin:    true,
+		IsAdmin:    g.isAdminEmail(sess.Email),
 	}, true
+}
+
+func (g *GoogleOAuth) isEmailAllowed(email string) bool {
+	if !g.cfg.Allowlist.empty() {
+		return g.cfg.Allowlist.allowed(email) || g.cfg.AdminAllowlist.allowed(email)
+	}
+	return g.cfg.AllowPublicDemo && strings.TrimSpace(email) != ""
+}
+
+func (g *GoogleOAuth) isAdminEmail(email string) bool {
+	if !g.cfg.AdminAllowlist.empty() {
+		return g.cfg.AdminAllowlist.allowed(email)
+	}
+	if g.cfg.AllowPublicDemo {
+		return false
+	}
+	return true
 }
 
 // ClearSession deletes the encrypted OAuth session cookie.
@@ -336,7 +355,7 @@ func (g *GoogleOAuth) HandleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !g.cfg.Allowlist.allowed(info.Email) {
+	if !g.isEmailAllowed(info.Email) {
 		security.WriteJSONError(w, http.StatusForbidden, "email not permitted")
 		return
 	}

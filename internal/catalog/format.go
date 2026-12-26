@@ -240,10 +240,10 @@ func CompatibleCamelotKeys(key string) map[string]float64 {
 		return strconv.Itoa(num) + string(mode)
 	}
 	return map[string]float64{
-		fmtKey(n, m):          1.0,
-		fmtKey(wrap(n+1), m):  0.9,
-		fmtKey(wrap(n-1), m):  0.9,
-		fmtKey(n, otherMode):  0.9,
-		fmtKey(wrap(n+2), m):  0.7,
+		fmtKey(n, m):         1.0,
+		fmtKey(wrap(n+1), m): 0.9,
+		fmtKey(wrap(n-1), m): 0.9,
+		fmtKey(n, otherMode): 0.9,
+		fmtKey(wrap(n+2), m): 0.7,
 	}
 }

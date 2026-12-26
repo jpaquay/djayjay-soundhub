@@ -1,0 +1,83 @@
+# ==============================================================================
+# Cloud Run Service Template — DJayJay SoundHub (Public Demo + Google OAuth)
+#
+# Parameterized placeholders (never commit real GCP project IDs or secrets):
+#   YOUR_GCP_PROJECT_ID - Target GCP project ID
+#   YOUR_REGION         - Deployment region (e.g. europe-west1)
+# ==============================================================================
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: djay-public
+  labels:
+    cloud.googleapis.com/location: YOUR_REGION
+    app: djay-public
+  annotations:
+    run.googleapis.com/ingress: all
+    run.googleapis.com/launch-stage: GA
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/minScale: "0"
+        autoscaling.knative.dev/maxScale: "2"
+        run.googleapis.com/execution-environment: gen2
+        run.googleapis.com/startup-cpu-boost: "true"
+    spec:
+      containerConcurrency: 80
+      timeoutSeconds: 300
+      serviceAccountName: sa-djay-public@YOUR_GCP_PROJECT_ID.iam.gserviceaccount.com
+      containers:
+        - image: YOUR_REGION-docker.pkg.dev/YOUR_GCP_PROJECT_ID/netdev-docker/djay-public:latest
+          ports:
+            - name: http1
+              containerPort: 8888
+          resources:
+            limits:
+              cpu: 1000m
+              memory: 512Mi
+          env:
+            - name: DJAYJAY_ENV
+              value: "prod"
+            - name: DJAYJAY_MODE
+              value: "cloud"
+            - name: DJAYJAY_STREAM_PORT
+              value: "0"
+            - name: DJAYJAY_AUTH_MODE
+              value: "google-oauth"
+            - name: DJAYJAY_ALLOW_PUBLIC_DEMO
+              value: "true"
+            - name: DJAYJAY_PUBLIC_BASE_URL
+              value: "https://djay.example.com"
+            - name: DJAYJAY_ADMIN_EMAILS
+              value: "admin@example.com"
+            - name: DJAYJAY_DATA_DIR
+              value: "/tmp/djayjay-data"
+            - name: DJAYJAY_CACHE_DIR
+              value: "/tmp/djayjay-cache"
+            - name: DJAYJAY_SESSION_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: djay-session-secret
+                  key: latest
+            - name: DJAYJAY_GOOGLE_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: djay-google-oauth-client-id
+                  key: latest
+            - name: DJAYJAY_GOOGLE_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: djay-google-oauth-client-secret
+                  key: latest
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: 8888
+            periodSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8888
+            periodSeconds: 30

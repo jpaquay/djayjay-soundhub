@@ -28,24 +28,42 @@ func TestSecurityHeadersAndWriteJSONError(t *testing.T) {
 	if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
 		t.Fatalf("X-Content-Type-Options = %q", got)
 	}
+	if got := rec.Header().Get("X-Frame-Options"); got != "DENY" {
+		t.Fatalf("X-Frame-Options = %q", got)
+	}
+	if got := rec.Header().Get("Cross-Origin-Opener-Policy"); got != "same-origin-allow-popups" {
+		t.Fatalf("Cross-Origin-Opener-Policy = %q", got)
+	}
+	if got := rec.Header().Get("Cross-Origin-Resource-Policy"); got != "same-origin" {
+		t.Fatalf("Cross-Origin-Resource-Policy = %q", got)
+	}
 	if got := rec.Header().Get("Referrer-Policy"); got != "same-origin" {
 		t.Fatalf("Referrer-Policy = %q", got)
 	}
 	if got := rec.Header().Get("Permissions-Policy"); got != "camera=(), microphone=(), geolocation=(), midi=(self)" {
 		t.Fatalf("Permissions-Policy = %q", got)
 	}
-	if got := rec.Header().Get("Strict-Transport-Security"); !strings.Contains(got, "max-age=31536000") {
-		t.Fatalf("HSTS = %q", got)
+	if got := rec.Header().Get("Strict-Transport-Security"); got != "max-age=63072000; includeSubDomains; preload" {
+		t.Fatalf("HSTS = %q, want max-age=63072000; includeSubDomains; preload", got)
 	}
 
-	// WriteJSONError must include CSP and redact secrets.
+	// WriteJSONError must include CSP, preserve HSTS from middleware, and redact secrets.
+	errMW := SecurityHeadersMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		WriteJSONError(w, http.StatusForbidden, "bad Bearer secret_tok_12345")
+	}), true)
 	errRec := httptest.NewRecorder()
-	WriteJSONError(errRec, http.StatusForbidden, "bad Bearer secret_tok_12345")
+	errMW.ServeHTTP(errRec, httptest.NewRequest(http.MethodPost, "http://example.com/api/crates", nil))
 	if errRec.Code != http.StatusForbidden {
 		t.Fatalf("status = %d, want 403", errRec.Code)
 	}
 	if errRec.Header().Get("Content-Security-Policy") != CSPPolicy {
 		t.Fatal("WriteJSONError missing CSP header")
+	}
+	if errRec.Header().Get("Strict-Transport-Security") != "max-age=63072000; includeSubDomains; preload" {
+		t.Fatalf("WriteJSONError lost HSTS header: %q", errRec.Header().Get("Strict-Transport-Security"))
+	}
+	if errRec.Header().Get("X-Frame-Options") != "DENY" {
+		t.Fatalf("WriteJSONError missing X-Frame-Options: %q", errRec.Header().Get("X-Frame-Options"))
 	}
 	if strings.Contains(errRec.Body.String(), "secret_tok_12345") {
 		t.Fatalf("WriteJSONError leaked token: %s", errRec.Body.String())
@@ -164,6 +182,63 @@ func TestCSRFMiddleware(t *testing.T) {
 			if tc.cookie {
 				req.AddCookie(&http.Cookie{Name: "djayjay_session", Value: "abc"})
 			}
+			rec := httptest.NewRecorder()
+			mw.ServeHTTP(rec, req)
+			if rec.Code != tc.wantCode {
+				t.Fatalf("status = %d, want %d (body=%s)", rec.Code, tc.wantCode, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestCSRFMiddlewareWithBaseCloudRunGFE(t *testing.T) {
+	_, loopbackNet, _ := net.ParseCIDR("127.0.0.1/32")
+	mw := CSRFMiddlewareWithBase([]*net.IPNet{loopbackNet}, "https://djay.netdev.be")(
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		}),
+	)
+
+	cases := []struct {
+		name     string
+		origin   string
+		host     string
+		remote   string
+		wantCode int
+	}{
+		{
+			name:     "cloud_run_gfe_https_origin_allowed",
+			origin:   "https://djay.netdev.be",
+			host:     "djay.netdev.be",
+			remote:   "169.254.1.2:44300",
+			wantCode: http.StatusNoContent,
+		},
+		{
+			name:     "cloud_run_gfe_http_downgrade_blocked",
+			origin:   "http://djay.netdev.be",
+			host:     "djay.netdev.be",
+			remote:   "169.254.1.2:44300",
+			wantCode: http.StatusForbidden,
+		},
+		{
+			name:     "cloud_run_gfe_evil_origin_blocked",
+			origin:   "https://evil.example.net",
+			host:     "djay.netdev.be",
+			remote:   "169.254.1.2:44300",
+			wantCode: http.StatusForbidden,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "http://"+tc.host+"/api/crates", nil)
+			req.TLS = nil
+			req.RemoteAddr = tc.remote
+			req.Host = tc.host
+			req.Header.Set("Origin", tc.origin)
+			req.Header.Set("Sec-Fetch-Site", "same-origin")
+			req.Header.Set("X-Forwarded-Proto", "https")
+			req.AddCookie(&http.Cookie{Name: "djayjay_session", Value: "abc"})
 			rec := httptest.NewRecorder()
 			mw.ServeHTTP(rec, req)
 			if rec.Code != tc.wantCode {

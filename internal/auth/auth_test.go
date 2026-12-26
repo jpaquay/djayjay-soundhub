@@ -156,10 +156,10 @@ func TestTokenMode(t *testing.T) {
 
 func TestGoogleOAuthMockIdPFlow(t *testing.T) {
 	var (
-		mu             sync.Mutex
-		nextUserEmail  = "alice@example.com"
-		revokedTokens  []string
-		issuedCodes    = make(map[string]string) // code -> code_challenge
+		mu            sync.Mutex
+		nextUserEmail = "alice@example.com"
+		revokedTokens []string
+		issuedCodes   = make(map[string]string) // code -> code_challenge
 	)
 
 	idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -516,5 +516,201 @@ func TestTailscaleTrustedProxyAndLANClassification(t *testing.T) {
 	}
 	if got := tsAuth.ClassifyClientNetwork(reqValid); got != "lan_tailnet" {
 		t.Fatalf("ClassifyClientNetwork = %q, want lan_tailnet", got)
+	}
+}
+
+func TestRequireUserMutationAndAdminSplit(t *testing.T) {
+	var (
+		mu            sync.Mutex
+		nextUserEmail = "dj@example.com"
+		issuedCodes   = make(map[string]string)
+	)
+
+	idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/token":
+			_ = r.ParseForm()
+			code := r.Form.Get("code")
+			verifier := r.Form.Get("code_verifier")
+			mu.Lock()
+			challenge := issuedCodes[code]
+			mu.Unlock()
+			sum := sha256.Sum256([]byte(verifier))
+			if challenge == "" || base64.RawURLEncoding.EncodeToString(sum[:]) != challenge {
+				http.Error(w, "pkce mismatch", http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token": "tok-" + code,
+				"expires_in":   3600,
+				"token_type":   "Bearer",
+			})
+		case "/userinfo":
+			mu.Lock()
+			email := nextUserEmail
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"sub":            "sub-" + email,
+				"email":          email,
+				"email_verified": true,
+				"name":           email,
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer idp.Close()
+
+	authImpl, err := NewAuthenticator(&config.Config{
+		Mode:               "cloud",
+		ListenAddr:         ":8080",
+		AuthMode:           "google-oauth",
+		AllowPublicDemo:    true,
+		SessionSecret:      "test-master-secret-32-bytes-long",
+		GoogleClientID:     "test-client-id",
+		GoogleClientSecret: "test-client-secret",
+		GoogleAuthURL:      idp.URL + "/auth",
+		GoogleTokenURL:     idp.URL + "/token",
+		GoogleUserInfoURL:  idp.URL + "/userinfo",
+		AdminEmails:        []string{"boss@example.com"},
+		DisableFFmpeg:      true,
+	})
+	if err != nil {
+		t.Fatalf("NewAuthenticator = %v", err)
+	}
+
+	mux := http.NewServeMux()
+	authImpl.RegisterRoutes(mux)
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.Handle("POST /user-crate", authImpl.RequireUserMutation(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+	})))
+	mux.Handle("POST /admin-scan", authImpl.RequireMutation(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})))
+
+	appSrv := httptest.NewServer(mux)
+	defer appSrv.Close()
+
+	loginAs := func(email, code string) *http.Client {
+		jar, _ := cookiejar.New(nil)
+		cl := &http.Client{
+			Jar: jar,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
+		respLogin, err := cl.Get(appSrv.URL + "/auth/login")
+		if err != nil {
+			t.Fatal(err)
+		}
+		respLogin.Body.Close()
+		loc, _ := url.Parse(respLogin.Header.Get("Location"))
+		mu.Lock()
+		issuedCodes[code] = loc.Query().Get("code_challenge")
+		nextUserEmail = email
+		mu.Unlock()
+		respCB, err := cl.Get(appSrv.URL + "/auth/callback?code=" + code + "&state=" + url.QueryEscape(loc.Query().Get("state")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		respCB.Body.Close()
+		if respCB.StatusCode != http.StatusFound {
+			t.Fatalf("callback for %s = %d", email, respCB.StatusCode)
+		}
+		return cl
+	}
+
+	// 1. Anonymous visitor: /auth/me shows allow_public_demo=true, is_admin=false; mutations -> 401.
+	resMeAnon, _ := http.Get(appSrv.URL + "/auth/me")
+	var meAnon struct {
+		Authenticated   bool `json:"authenticated"`
+		IsAdmin         bool `json:"is_admin"`
+		AllowPublicDemo bool `json:"allow_public_demo"`
+		OAuthConfigured bool `json:"oauth_configured"`
+	}
+	_ = json.NewDecoder(resMeAnon.Body).Decode(&meAnon)
+	resMeAnon.Body.Close()
+	if meAnon.Authenticated || meAnon.IsAdmin || !meAnon.AllowPublicDemo || !meAnon.OAuthConfigured {
+		t.Fatalf("unexpected anon /auth/me: %+v", meAnon)
+	}
+	resAnonUser, _ := http.Post(appSrv.URL+"/user-crate", "application/json", nil)
+	resAnonUser.Body.Close()
+	if resAnonUser.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("anon RequireUserMutation = %d, want 401", resAnonUser.StatusCode)
+	}
+	resAnonAdmin, _ := http.Post(appSrv.URL+"/admin-scan", "application/json", nil)
+	resAnonAdmin.Body.Close()
+	if resAnonAdmin.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("anon RequireMutation = %d, want 401", resAnonAdmin.StatusCode)
+	}
+
+	// 2. Non-admin Google user: RequireUserMutation -> 201, RequireMutation -> 403, /auth/me is_admin=false.
+	djClient := loginAs("dj@example.com", "code-dj")
+	resMeDJ, _ := djClient.Get(appSrv.URL + "/auth/me")
+	var meDJ struct {
+		Authenticated bool `json:"authenticated"`
+		IsAdmin       bool `json:"is_admin"`
+	}
+	_ = json.NewDecoder(resMeDJ.Body).Decode(&meDJ)
+	resMeDJ.Body.Close()
+	if !meDJ.Authenticated || meDJ.IsAdmin {
+		t.Fatalf("unexpected non-admin /auth/me: %+v", meDJ)
+	}
+	resDJUser, _ := djClient.Post(appSrv.URL+"/user-crate", "application/json", nil)
+	resDJUser.Body.Close()
+	if resDJUser.StatusCode != http.StatusCreated {
+		t.Fatalf("non-admin RequireUserMutation = %d, want 201", resDJUser.StatusCode)
+	}
+	resDJAdmin, _ := djClient.Post(appSrv.URL+"/admin-scan", "application/json", nil)
+	resDJAdmin.Body.Close()
+	if resDJAdmin.StatusCode != http.StatusForbidden {
+		t.Fatalf("non-admin RequireMutation = %d, want 403", resDJAdmin.StatusCode)
+	}
+
+	// 3. Admin Google user: both RequireUserMutation (201) and RequireMutation (200) succeed.
+	bossClient := loginAs("boss@example.com", "code-boss")
+	resMeBoss, _ := bossClient.Get(appSrv.URL + "/auth/me")
+	var meBoss struct {
+		Authenticated bool `json:"authenticated"`
+		IsAdmin       bool `json:"is_admin"`
+	}
+	_ = json.NewDecoder(resMeBoss.Body).Decode(&meBoss)
+	resMeBoss.Body.Close()
+	if !meBoss.Authenticated || !meBoss.IsAdmin {
+		t.Fatalf("unexpected admin /auth/me: %+v", meBoss)
+	}
+	resBossUser, _ := bossClient.Post(appSrv.URL+"/user-crate", "application/json", nil)
+	resBossUser.Body.Close()
+	if resBossUser.StatusCode != http.StatusCreated {
+		t.Fatalf("admin RequireUserMutation = %d, want 201", resBossUser.StatusCode)
+	}
+	resBossAdmin, _ := bossClient.Post(appSrv.URL+"/admin-scan", "application/json", nil)
+	resBossAdmin.Body.Close()
+	if resBossAdmin.StatusCode != http.StatusOK {
+		t.Fatalf("admin RequireMutation = %d, want 200", resBossAdmin.StatusCode)
+	}
+
+	// 4. AllowPublicDemo=true with no AdminEmails -> authenticated user has IsAdmin=false.
+	authNoAdmin, err := NewAuthenticator(&config.Config{
+		Mode:               "cloud",
+		ListenAddr:         ":8080",
+		AuthMode:           "google-oauth",
+		AllowPublicDemo:    true,
+		SessionSecret:      "test-master-secret-32-bytes-long",
+		GoogleClientID:     "test-client-id",
+		GoogleClientSecret: "test-client-secret",
+		GoogleAuthURL:      idp.URL + "/auth",
+		GoogleTokenURL:     idp.URL + "/token",
+		GoogleUserInfoURL:  idp.URL + "/userinfo",
+		DisableFFmpeg:      true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if authNoAdmin.(*authenticator).oauth.isAdminEmail("anyone@example.com") {
+		t.Fatal("expected IsAdmin=false when AllowPublicDemo=true and AdminEmails empty")
 	}
 }

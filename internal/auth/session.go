@@ -18,9 +18,9 @@ const (
 	SessionCookieName    = "djayjay_session"
 	OAuthStateCookieName = "djayjay_oauth_state"
 
-	subkeyLabelSessionHMAC    = "djayjay:v1:session-hmac"
-	subkeyLabelOAuthAESGCM    = "djayjay:v1:oauth-aes-gcm"
-	subkeyLabelStateAESGCM    = "djayjay:v1:oauth-state-aes-gcm"
+	subkeyLabelSessionHMAC = "djayjay:v1:session-hmac"
+	subkeyLabelOAuthAESGCM = "djayjay:v1:oauth-aes-gcm"
+	subkeyLabelStateAESGCM = "djayjay:v1:oauth-state-aes-gcm"
 )
 
 type contextKey struct{}

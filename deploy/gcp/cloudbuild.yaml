@@ -1,0 +1,55 @@
+# Cloud Build configuration for DJayJay SoundHub (by netdev)
+# Runs Go formatting, vet, race-enabled tests, and frontend static verification
+# before building and pushing the minimal scratch Cloud Run container image.
+substitutions:
+  _REGION: "europe-west1"
+  _GAR_REPO: "netdev-docker"
+  _IMAGE_NAME: "djay-public"
+  _TAG: "latest"
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+steps:
+  - name: "docker.io/library/golang:1.26"
+    id: "test-djayjay-go"
+    env:
+      - "CGO_ENABLED=1"
+    entrypoint: "sh"
+    args:
+      - "-ceu"
+      - |
+        UNFORMATTED="$$(gofmt -l cmd internal)"
+        if [ -n "$$UNFORMATTED" ]; then
+          echo "Unformatted Go files:"
+          echo "$$UNFORMATTED"
+          exit 1
+        fi
+        go mod verify
+        go vet ./...
+        go test -count=1 -race ./...
+
+  - name: "docker.io/library/node:22-alpine"
+    id: "test-djayjay-frontend"
+    entrypoint: "sh"
+    args:
+      - "-ceu"
+      - |
+        node scripts/verify_frontend.mjs
+
+  - name: "gcr.io/cloud-builders/docker"
+    id: "build-and-push-djayjay-cloud"
+    args:
+      - "build"
+      - "--target=cloud"
+      - "-t"
+      - "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_GAR_REPO}/${_IMAGE_NAME}:${_TAG}"
+      - "-t"
+      - "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_GAR_REPO}/${_IMAGE_NAME}:latest"
+      - "-f"
+      - "Dockerfile"
+      - "."
+
+images:
+  - "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_GAR_REPO}/${_IMAGE_NAME}:${_TAG}"
+  - "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_GAR_REPO}/${_IMAGE_NAME}:latest"

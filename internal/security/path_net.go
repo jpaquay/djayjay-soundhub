@@ -13,7 +13,7 @@ import (
 )
 
 var (
-	ErrUnsafePath = errors.New("unsafe relative path")
+	ErrUnsafePath  = errors.New("unsafe relative path")
 	ErrSSRFBlocked = errors.New("outbound connection blocked by SSRF policy")
 )
 

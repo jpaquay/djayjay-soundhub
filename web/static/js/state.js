@@ -69,8 +69,10 @@ let state = {
   auth: {
     mode: 'none',
     configured: false,
+    oauthConfigured: false,
     authenticated: false,
     allowPublicDemo: false,
+    isAdmin: false,
     user: null,
   },
   capabilities: {

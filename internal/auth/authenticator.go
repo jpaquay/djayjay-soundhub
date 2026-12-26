@@ -26,6 +26,7 @@ type Authenticator interface {
 	Configured() bool
 	Authenticate(r *http.Request) (*Principal, bool)
 	RequireAuth(next http.Handler) http.Handler
+	RequireUserMutation(next http.Handler) http.Handler
 	RequireMutation(next http.Handler) http.Handler
 	RegisterRoutes(mux *http.ServeMux)
 }
@@ -65,6 +66,7 @@ func NewAuthenticator(cfg *config.Config) (Authenticator, error) {
 	}
 
 	al := newEmailAllowlist(cfg.AllowedEmails, cfg.AllowedDomains)
+	adminAl := newEmailAllowlist(cfg.AdminEmails, nil)
 	a := &authenticator{
 		cfg:            cfg,
 		mode:           cfg.AuthMode,
@@ -85,18 +87,20 @@ func NewAuthenticator(cfg *config.Config) (Authenticator, error) {
 		}
 	case "google-oauth":
 		oauth, err := NewGoogleOAuth(GoogleOAuthConfig{
-			ClientID:       cfg.GoogleClientID,
-			ClientSecret:   cfg.GoogleClientSecret,
-			RedirectURL:    cfg.GoogleRedirectURL,
-			PublicBaseURL:  cfg.PublicBaseURL,
-			BasePath:       cfg.BasePath,
-			AuthURL:        cfg.GoogleAuthURL,
-			TokenURL:       cfg.GoogleTokenURL,
-			UserInfoURL:    cfg.GoogleUserInfoURL,
-			RevokeURL:      cfg.GoogleRevokeURL,
-			MasterSecret:   masterSecret,
-			Allowlist:      al,
-			TrustedProxies: trustedProxies,
+			ClientID:        cfg.GoogleClientID,
+			ClientSecret:    cfg.GoogleClientSecret,
+			RedirectURL:     cfg.GoogleRedirectURL,
+			PublicBaseURL:   cfg.PublicBaseURL,
+			BasePath:        cfg.BasePath,
+			AuthURL:         cfg.GoogleAuthURL,
+			TokenURL:        cfg.GoogleTokenURL,
+			UserInfoURL:     cfg.GoogleUserInfoURL,
+			RevokeURL:       cfg.GoogleRevokeURL,
+			MasterSecret:    masterSecret,
+			Allowlist:       al,
+			AdminAllowlist:  adminAl,
+			AllowPublicDemo: cfg.AllowPublicDemo,
+			TrustedProxies:  trustedProxies,
 		})
 		if err != nil {
 			return nil, err
@@ -224,8 +228,55 @@ func (a *authenticator) RequireAuth(next http.Handler) http.Handler {
 	})
 }
 
-// RequireMutation protects state-changing endpoints (library scan, crates, output routing).
-// Public demo mode never allows server mutations unless an authenticated admin session is present.
+// RequireUserMutation protects user-scoped mutations (crates, analysis, peaks).
+// Allows any authenticated non-demo user (or auth_mode=none on loopback when !AllowPublicDemo);
+// rejects anonymous/demo visitors with 401 (or 403 in auth_mode=none).
+func (a *authenticator) RequireUserMutation(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if a.mode == "none" {
+			if a.cfg.AllowPublicDemo {
+				security.WriteJSONError(w, http.StatusForbidden, "public demo mode is read-only")
+				return
+			}
+			if config.IsLoopbackListenAddr(a.cfg.ListenAddr) && a.cfg.Mode != "cloud" {
+				p := &Principal{
+					Subject:    "local",
+					Name:       "Local Booth",
+					AuthMethod: "none",
+					IsAdmin:    true,
+				}
+				next.ServeHTTP(w, r.WithContext(ContextWithPrincipal(r.Context(), p)))
+				return
+			}
+			security.WriteJSONError(w, http.StatusForbidden, "mutations disabled")
+			return
+		}
+
+		p, ok := a.Authenticate(r)
+		if !ok || p == nil || p.AuthMethod == "demo" || strings.TrimSpace(p.Subject) == "" {
+			if a.mode == "iap" {
+				if _, err := a.iap.VerifyRequest(r.Context(), r); errors.Is(err, ErrIAPUnauthorized) {
+					security.WriteJSONError(w, http.StatusForbidden, "forbidden")
+					return
+				}
+			}
+			if a.mode == "tailscale" {
+				if _, denied := a.authenticateTailscale(r); denied {
+					security.WriteJSONError(w, http.StatusForbidden, "forbidden")
+					return
+				}
+			}
+			security.WriteJSONError(w, http.StatusUnauthorized, "authentication required for mutation")
+			return
+		}
+
+		next.ServeHTTP(w, r.WithContext(ContextWithPrincipal(r.Context(), p)))
+	})
+}
+
+// RequireMutation protects server-admin state-changing endpoints (library scan, output routing,
+// stream tokens, relay). Requires p.IsAdmin == true; returns 403 for authenticated non-admin
+// users and 401 for unauthenticated visitors.
 func (a *authenticator) RequireMutation(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if a.mode == "none" {
@@ -248,7 +299,7 @@ func (a *authenticator) RequireMutation(next http.Handler) http.Handler {
 		}
 
 		p, ok := a.Authenticate(r)
-		if !ok || !p.IsAdmin {
+		if !ok || p == nil || p.AuthMethod == "demo" {
 			if a.mode == "iap" {
 				if _, err := a.iap.VerifyRequest(r.Context(), r); errors.Is(err, ErrIAPUnauthorized) {
 					security.WriteJSONError(w, http.StatusForbidden, "forbidden")
@@ -262,6 +313,10 @@ func (a *authenticator) RequireMutation(next http.Handler) http.Handler {
 				}
 			}
 			security.WriteJSONError(w, http.StatusUnauthorized, "authentication required for mutation")
+			return
+		}
+		if !p.IsAdmin {
+			security.WriteJSONError(w, http.StatusForbidden, "admin privileges required")
 			return
 		}
 
@@ -315,12 +370,16 @@ func (a *authenticator) handleMe(w http.ResponseWriter, r *http.Request) {
 			IsAdmin:    false,
 		}
 	}
+	isAdmin := authenticated && p != nil && p.IsAdmin
 	resp := map[string]any{
-		"authenticated": authenticated,
-		"mode":          a.mode,
-		"configured":    a.Configured(),
-		"read_only":     a.cfg.AllowPublicDemo && !authenticated,
-		"network":       a.ClassifyClientNetwork(r),
+		"authenticated":     authenticated,
+		"mode":              a.mode,
+		"configured":        a.Configured(),
+		"oauth_configured":  a.mode == "google-oauth" && a.Configured(),
+		"is_admin":          isAdmin,
+		"allow_public_demo": a.cfg.AllowPublicDemo,
+		"read_only":         a.cfg.AllowPublicDemo && !authenticated,
+		"network":           a.ClassifyClientNetwork(r),
 	}
 	if p != nil {
 		resp["principal"] = p

@@ -27,9 +27,9 @@ const (
 )
 
 var (
-	ErrInvalidOutputFamily = errors.New("outputs: unsupported output family")
-	ErrInvalidOutputMode   = errors.New("outputs: unsupported output mode")
-	ErrTargetRequired      = errors.New("outputs: target_id is required")
+	ErrInvalidOutputFamily  = errors.New("outputs: unsupported output family")
+	ErrInvalidOutputMode    = errors.New("outputs: unsupported output mode")
+	ErrTargetRequired       = errors.New("outputs: target_id is required")
 	ErrTransitionSuperseded = errors.New("outputs: transition superseded by newer command or panic mute")
 )
 
@@ -236,11 +236,11 @@ func (r *OutputRouter) Select(ctx context.Context, req SelectRequest) (RouterSta
 }
 
 type resolvedPlayable struct {
-	track      catalog.Track
-	servedExt  string
-	mime       string
-	title      string
-	cacheKey   string
+	track     catalog.Track
+	servedExt string
+	mime      string
+	title     string
+	cacheKey  string
 }
 
 func (r *OutputRouter) resolvePlayable(ctx context.Context, trackID int64) (*resolvedPlayable, error) {

@@ -187,8 +187,9 @@ func (s *Server) TriggerScan(ctx context.Context) (scanner.ScanReport, error) {
 func (s *Server) buildHandler() http.Handler {
 	mux := http.NewServeMux()
 
-	// Unauthenticated liveness probe
+	// Unauthenticated liveness probe & RFC 9116 security.txt
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
+	mux.HandleFunc("GET /.well-known/security.txt", s.handleSecurityTxt)
 
 	// Auth endpoints (/auth/me, /auth/login, /auth/callback, /auth/logout)
 	s.auth.RegisterRoutes(mux)
@@ -214,15 +215,16 @@ func (s *Server) buildHandler() http.Handler {
 	mux.Handle("GET /api/outputs", s.auth.RequireAuth(http.HandlerFunc(s.handleGetOutputs)))
 	mux.Handle("GET /api/stream/token/{token}", s.auth.RequireAuth(http.HandlerFunc(s.handleGetStreamToken)))
 
-	// Mutation endpoints (RequireMutation)
+	// User-scoped mutation endpoints (RequireUserMutation)
+	mux.Handle("POST /api/crates", s.auth.RequireUserMutation(http.HandlerFunc(s.handleSaveCrate)))
+	mux.Handle("PUT /api/crates/{id}", s.auth.RequireUserMutation(http.HandlerFunc(s.handleSaveCrate)))
+	mux.Handle("DELETE /api/crates/{id}", s.auth.RequireUserMutation(http.HandlerFunc(s.handleDeleteCrate)))
+
+	mux.Handle("PUT /api/dj/analysis/{id}", s.auth.RequireUserMutation(http.HandlerFunc(s.handlePutAnalysis)))
+	mux.Handle("PUT /api/dj/peaks/{id}", s.auth.RequireUserMutation(http.HandlerFunc(s.handlePutPeaks)))
+
+	// Server-admin mutation endpoints (RequireMutation)
 	mux.Handle("POST /api/library/scan", s.auth.RequireMutation(http.HandlerFunc(s.handleLibraryScan)))
-
-	mux.Handle("POST /api/crates", s.auth.RequireMutation(http.HandlerFunc(s.handleSaveCrate)))
-	mux.Handle("PUT /api/crates/{id}", s.auth.RequireMutation(http.HandlerFunc(s.handleSaveCrate)))
-	mux.Handle("DELETE /api/crates/{id}", s.auth.RequireMutation(http.HandlerFunc(s.handleDeleteCrate)))
-
-	mux.Handle("PUT /api/dj/analysis/{id}", s.auth.RequireMutation(http.HandlerFunc(s.handlePutAnalysis)))
-	mux.Handle("PUT /api/dj/peaks/{id}", s.auth.RequireMutation(http.HandlerFunc(s.handlePutPeaks)))
 
 	mux.Handle("POST /api/outputs/select", s.auth.RequireMutation(http.HandlerFunc(s.handleOutputsSelect)))
 	mux.Handle("POST /api/outputs/stop", s.auth.RequireMutation(http.HandlerFunc(s.handleOutputsStop)))
@@ -246,7 +248,7 @@ func (s *Server) buildHandler() http.Handler {
 		s.static.ServeHTTP(w, r)
 	})
 
-	csrfMW := security.CSRFMiddleware(s.trustedProxies)
+	csrfMW := security.CSRFMiddlewareWithBase(s.trustedProxies, s.cfg.PublicBaseURL)
 	var h http.Handler = csrfMW(mux)
 	h = s.rateLimitMiddleware(h)
 	h = s.basePathMiddleware(h)

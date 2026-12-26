@@ -12,8 +12,10 @@ export async function refreshAuthState(actions) {
       actions.setAuth({
         mode: res.mode || 'none',
         configured: Boolean(res.configured),
+        oauthConfigured: Boolean(res.oauth_configured ?? (res.mode === 'google-oauth' && res.configured)),
         authenticated: Boolean(res.authenticated),
         allowPublicDemo: Boolean(res.allow_public_demo),
+        isAdmin: Boolean(res.is_admin),
         user: res.user || res.principal || null,
       });
     }
@@ -25,7 +27,7 @@ export async function refreshAuthState(actions) {
 export async function signOut(appCtx) {
   try {
     await apiPost('auth/logout', {});
-    appCtx.actions.setAuth({ authenticated: false, user: null });
+    appCtx.actions.setAuth({ authenticated: false, isAdmin: false, user: null });
     appCtx.toast('Signed out', 'info');
   } catch (err) {
     appCtx.toast(`Sign-out failed: ${err.message}`, 'alert');
@@ -49,8 +51,10 @@ export function renderAuthBadge(container, appCtx) {
 
   if (auth.authenticated && auth.user) {
     const label = auth.user.name || auth.user.email || auth.user.subject || 'Signed in';
+    const roleHint = auth.isAdmin ? 'Admin' : 'User';
+    const badgeTitle = auth.user.email ? `${auth.user.email} (${roleHint})` : `${label} (${roleHint})`;
     mount(container, [
-      h('span', { class: 'badge badge-live auth-user-badge', title: auth.user.email || label }, [
+      h('span', { class: 'badge badge-live auth-user-badge', title: badgeTitle }, [
         icon('user', 14),
         h('span', { class: 'auth-user-name' }, label),
       ]),
@@ -71,16 +75,19 @@ export function renderAuthBadge(container, appCtx) {
     return;
   }
 
-  if (auth.mode === 'google-oauth') {
+  const oauthConfigured = Boolean(auth.oauthConfigured ?? (auth.mode === 'google-oauth' && auth.configured));
+  if (oauthConfigured && !auth.authenticated) {
     mount(container, [
+      auth.allowPublicDemo ? h('span', { class: 'badge badge-info' }, 'Demo mode') : null,
       h(
         'a',
         {
           href: resolveApiUrl('auth/login'),
           class: 'btn btn-secondary btn-sm btn-header',
+          title: 'Sign in with Google',
           'aria-label': 'Sign in with Google',
         },
-        [icon('logIn', 15), h('span', { class: 'btn-label' }, 'Sign in')],
+        [icon('logIn', 15), h('span', { class: 'btn-label' }, 'Sign in with Google')],
       ),
     ]);
     return;

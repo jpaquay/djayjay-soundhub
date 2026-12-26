@@ -12,6 +12,14 @@ import (
 // X-Forwarded-* headers are trusted strictly when r.RemoteAddr matches trustedProxies.
 // For cookie-authenticated mutations, if BOTH Sec-Fetch-Site and Origin are absent, the request is rejected.
 func CSRFMiddleware(trustedProxies []*net.IPNet) func(http.Handler) http.Handler {
+	return CSRFMiddlewareWithBase(trustedProxies, "")
+}
+
+// CSRFMiddlewareWithBase behaves like CSRFMiddleware and additionally treats publicBaseURL
+// starting with "https://" as an HTTPS origin expectation even when r.TLS == nil behind an
+// external frontend such as Cloud Run GFE.
+func CSRFMiddlewareWithBase(trustedProxies []*net.IPNet, publicBaseURL string) func(http.Handler) http.Handler {
+	baseIsHTTPS := strings.HasPrefix(strings.ToLower(strings.TrimSpace(publicBaseURL)), "https://")
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if isSafeMethod(r.Method) {
@@ -30,7 +38,7 @@ func CSRFMiddleware(trustedProxies []*net.IPNet) func(http.Handler) http.Handler
 			}
 
 			if origin != "" {
-				if !originMatchesRequest(r, origin, trustedProxies) {
+				if !originMatchesRequestWithBase(r, origin, trustedProxies, baseIsHTTPS) {
 					WriteJSONError(w, http.StatusForbidden, "origin mismatch")
 					return
 				}
@@ -116,6 +124,10 @@ func hasCookieHeader(r *http.Request) bool {
 }
 
 func originMatchesRequest(r *http.Request, rawOrigin string, trustedProxies []*net.IPNet) bool {
+	return originMatchesRequestWithBase(r, rawOrigin, trustedProxies, false)
+}
+
+func originMatchesRequestWithBase(r *http.Request, rawOrigin string, trustedProxies []*net.IPNet, baseIsHTTPS bool) bool {
 	if strings.EqualFold(rawOrigin, "null") {
 		return false
 	}
@@ -129,7 +141,7 @@ func originMatchesRequest(r *http.Request, rawOrigin string, trustedProxies []*n
 	}
 
 	expectedScheme := "http"
-	if IsRequestHTTPS(r, trustedProxies) {
+	if baseIsHTTPS || IsRequestHTTPS(r, trustedProxies) {
 		expectedScheme = "https"
 	}
 	if scheme != expectedScheme {

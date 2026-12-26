@@ -80,7 +80,7 @@ type osRelayProcess struct {
 	stdout io.ReadCloser
 }
 
-func (p *osRelayProcess) Stdin() io.WriteCloser  { return p.stdin }
+func (p *osRelayProcess) Stdin() io.WriteCloser { return p.stdin }
 func (p *osRelayProcess) Stdout() io.ReadCloser { return p.stdout }
 func (p *osRelayProcess) Wait() error           { return p.cmd.Wait() }
 func (p *osRelayProcess) Kill() error {

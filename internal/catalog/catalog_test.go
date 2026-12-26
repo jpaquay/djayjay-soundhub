@@ -228,7 +228,7 @@ func TestStoreCRUDAnalysisPeaksCratesAndConcurrency(t *testing.T) {
 
 	// PruneMissing removes id3.
 	pruned, err := store.PruneMissing(ctx, "local", map[string]struct{}{
-		"trance/adagio.mp3":        {},
+		"trance/adagio.mp3":          {},
 		"house/around_the_world.ogg": {},
 	})
 	if err != nil || pruned != 1 {

@@ -13,10 +13,13 @@ func SetSecurityHeaders(w http.ResponseWriter, isHTTPS bool) {
 	h := w.Header()
 	h.Set("Content-Security-Policy", CSPPolicy)
 	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Cross-Origin-Opener-Policy", "same-origin-allow-popups")
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 	h.Set("Referrer-Policy", "same-origin")
 	h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), midi=(self)")
 	if isHTTPS {
-		h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		h.Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload")
 	}
 }
 

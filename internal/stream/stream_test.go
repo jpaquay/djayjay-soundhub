@@ -156,7 +156,7 @@ func newFakeRelayProcess() *fakeRelayProcess {
 	return p
 }
 
-func (p *fakeRelayProcess) Stdin() io.WriteCloser  { return p.stdinW }
+func (p *fakeRelayProcess) Stdin() io.WriteCloser { return p.stdinW }
 func (p *fakeRelayProcess) Stdout() io.ReadCloser { return p.stdoutR }
 func (p *fakeRelayProcess) Wait() error {
 	<-p.done

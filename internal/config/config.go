@@ -13,16 +13,16 @@ import (
 )
 
 const (
-	DefaultMode              = "local"
-	DefaultListenAddr        = "127.0.0.1:8888"
-	DefaultStreamListenAddr  = "127.0.0.1:8889"
-	DefaultStreamPublicBase  = "http://127.0.0.1:8889"
-	DefaultPublicBaseURL     = "http://localhost:8888"
-	DefaultBasePath          = "/"
-	DefaultDataDir           = "./data"
-	DefaultCacheMaxBytes     = int64(2048) * 1024 * 1024 // 2 GiB
-	DefaultAuthMode          = "none"
-	minAuthTokenLength       = 16
+	DefaultMode             = "local"
+	DefaultListenAddr       = "127.0.0.1:8888"
+	DefaultStreamListenAddr = "127.0.0.1:8889"
+	DefaultStreamPublicBase = "http://127.0.0.1:8889"
+	DefaultPublicBaseURL    = "http://localhost:8888"
+	DefaultBasePath         = "/"
+	DefaultDataDir          = "./data"
+	DefaultCacheMaxBytes    = int64(2048) * 1024 * 1024 // 2 GiB
+	DefaultAuthMode         = "none"
+	minAuthTokenLength      = 16
 )
 
 var (
@@ -63,6 +63,7 @@ type Config struct {
 	GoogleRevokeURL     string
 	AllowedEmails       []string
 	AllowedDomains      []string
+	AdminEmails         []string
 	IAPAudience         string
 	IAPJWKsURL          string
 	TrustedProxyCIDRs   []string
@@ -229,6 +230,9 @@ func applyEnv(cfg *Config) {
 	if v := env("DJAYJAY_ALLOWED_DOMAINS"); v != "" {
 		cfg.AllowedDomains = splitCSV(v)
 	}
+	if v := env("DJAYJAY_ADMIN_EMAILS"); v != "" {
+		cfg.AdminEmails = splitCSV(v)
+	}
 
 	if v := env("DJAYJAY_IAP_AUDIENCE"); v != "" {
 		cfg.IAPAudience = v
@@ -282,6 +286,7 @@ func applyFlags(cfg *Config, args []string) error {
 		musicDirs      = strings.Join(cfg.MusicDirs, ",")
 		allowedEmails  = strings.Join(cfg.AllowedEmails, ",")
 		allowedDomains = strings.Join(cfg.AllowedDomains, ",")
+		adminEmails    = strings.Join(cfg.AdminEmails, ",")
 		trustedProxies = strings.Join(cfg.TrustedProxyCIDRs, ",")
 		lanCIDRs       = strings.Join(cfg.LANAllowedCIDRs, ",")
 		sonosSeeds     = strings.Join(cfg.SonosSeedIPs, ",")
@@ -307,6 +312,7 @@ func applyFlags(cfg *Config, args []string) error {
 	fs.StringVar(&cfg.PublicBaseURL, "public-base-url", cfg.PublicBaseURL, "public base URL")
 	fs.StringVar(&allowedEmails, "allowed-emails", allowedEmails, "comma-separated allowed user emails")
 	fs.StringVar(&allowedDomains, "allowed-domains", allowedDomains, "comma-separated allowed email domains")
+	fs.StringVar(&adminEmails, "admin-emails", adminEmails, "comma-separated admin user emails")
 	fs.StringVar(&cfg.IAPAudience, "iap-audience", cfg.IAPAudience, "Cloud IAP JWT audience")
 	fs.StringVar(&trustedProxies, "trusted-proxies", trustedProxies, "comma-separated trusted proxy CIDRs")
 	fs.StringVar(&lanCIDRs, "lan-allowed-cidrs", lanCIDRs, "comma-separated LAN allowed CIDRs")
@@ -331,6 +337,9 @@ func applyFlags(cfg *Config, args []string) error {
 	}
 	if seen["allowed-domains"] {
 		cfg.AllowedDomains = splitCSV(allowedDomains)
+	}
+	if seen["admin-emails"] {
+		cfg.AdminEmails = splitCSV(adminEmails)
 	}
 	if seen["trusted-proxies"] {
 		cfg.TrustedProxyCIDRs = splitCSV(trustedProxies)
