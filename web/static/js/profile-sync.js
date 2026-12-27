@@ -14,6 +14,8 @@ export function trackKeyFor(track) {
     raw = `demo-${track.id ?? track.title ?? 'synth'}`;
   } else if (src === 'local_file') {
     raw = `local-${track.localKey || track.id || track.title || 'file'}`;
+  } else if (src === 'audius' || src === 'subsonic' || src === 'preview' || src === 'dlna') {
+    raw = `${src}-${track.external_id || track.id || track.title || 'stream'}`;
   } else if (track.id != null) {
     raw = `lib-${track.id}`;
   }
@@ -95,8 +97,12 @@ export async function hydrateAuthenticatedProfile(appCtx) {
       if (prefs.theme && prefs.theme !== appCtx.store.getState().theme) {
         appCtx.actions.setTheme(prefs.theme);
       }
-      if (prefs.density && prefs.density !== appCtx.store.getState().density) {
-        appCtx.actions.setDensity(prefs.density);
+      if (prefs.density) {
+        const mapped = prefs.density === 'automix' ? 'party' : prefs.density;
+        const isSmallScreen = typeof window !== 'undefined' && window.innerWidth < 1024;
+        if (!(isSmallScreen && mapped === 'pro') && mapped !== appCtx.store.getState().density) {
+          appCtx.actions.setDensity(mapped);
+        }
       }
       if (prefs.wave_zoom_sec) {
         appCtx.actions.setWaveZoomSec(prefs.wave_zoom_sec);

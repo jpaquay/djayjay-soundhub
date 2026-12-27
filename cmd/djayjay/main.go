@@ -25,6 +25,7 @@ import (
 	"github.com/jpaquay/djayjay-soundhub/internal/outputs"
 	"github.com/jpaquay/djayjay-soundhub/internal/profile"
 	"github.com/jpaquay/djayjay-soundhub/internal/security"
+	"github.com/jpaquay/djayjay-soundhub/internal/sources"
 	"github.com/jpaquay/djayjay-soundhub/internal/stream"
 	"github.com/jpaquay/djayjay-soundhub/web"
 )
@@ -279,6 +280,7 @@ func runWithContext(sigCtx context.Context, args []string) error {
 		Sonos:     sonosClient,
 		Cast:      castClient,
 		Router:    router,
+		Sources:   sources.NewService(cfg, store),
 		StaticFS:  web.StaticFS,
 		ArtDir:    artDir,
 		MusicDirs: activeMusicDirs,

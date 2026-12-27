@@ -22,6 +22,7 @@ import (
 	"github.com/jpaquay/djayjay-soundhub/internal/profile"
 	"github.com/jpaquay/djayjay-soundhub/internal/scanner"
 	"github.com/jpaquay/djayjay-soundhub/internal/security"
+	"github.com/jpaquay/djayjay-soundhub/internal/sources"
 	"github.com/jpaquay/djayjay-soundhub/internal/stream"
 )
 
@@ -44,6 +45,7 @@ type Dependencies struct {
 	Sonos     *outputs.SonosClient
 	Cast      *outputs.CastClient
 	Router    *outputs.OutputRouter
+	Sources   *sources.Service
 	StaticFS  fs.FS
 	ArtDir    string
 	MusicDirs []string
@@ -65,6 +67,7 @@ type Server struct {
 	sonos          *outputs.SonosClient
 	cast           *outputs.CastClient
 	router         *outputs.OutputRouter
+	sources        *sources.Service
 	static         *StaticHandler
 	artDir         string
 	musicDirs      []string
@@ -116,6 +119,11 @@ func NewServer(deps Dependencies) (*Server, error) {
 		musicDirs = deps.Config.MusicDirs
 	}
 
+	srcSvc := deps.Sources
+	if srcSvc == nil {
+		srcSvc = sources.NewService(deps.Config, deps.Store)
+	}
+
 	s := &Server{
 		cfg:            deps.Config,
 		auth:           deps.Auth,
@@ -129,6 +137,7 @@ func NewServer(deps Dependencies) (*Server, error) {
 		sonos:          deps.Sonos,
 		cast:           deps.Cast,
 		router:         deps.Router,
+		sources:        srcSvc,
 		static:         staticHandler,
 		artDir:         deps.ArtDir,
 		musicDirs:      append([]string(nil), musicDirs...),
@@ -218,6 +227,30 @@ func (s *Server) buildHandler() http.Handler {
 
 	mux.Handle("GET /api/outputs", s.auth.RequireAuth(http.HandlerFunc(s.handleGetOutputs)))
 	mux.Handle("GET /api/stream/token/{token}", s.auth.RequireAuth(http.HandlerFunc(s.handleGetStreamToken)))
+
+	// Streaming, Spotify Link Matcher, OpenSubsonic/Navidrome & Local LAN Discovery
+	mux.Handle("GET /api/sources/capabilities", s.auth.RequireAuth(http.HandlerFunc(s.handleSourcesCapabilities)))
+	mux.Handle("GET /api/sources/audius/trending", s.auth.RequireAuth(http.HandlerFunc(s.handleAudiusTrending)))
+	mux.Handle("GET /api/sources/audius/search", s.auth.RequireAuth(http.HandlerFunc(s.handleAudiusSearch)))
+	mux.Handle("GET /api/sources/audius/playlists", s.auth.RequireAuth(http.HandlerFunc(s.handleAudiusPlaylists)))
+	mux.Handle("GET /api/sources/audius/playlists/{id}", s.auth.RequireAuth(http.HandlerFunc(s.handleAudiusPlaylistTracks)))
+	mux.Handle("GET /api/sources/audius/stream/{id}", s.auth.RequireAuth(http.HandlerFunc(s.handleAudiusStream)))
+	mux.Handle("POST /api/sources/spotify/resolve", s.auth.RequireAuth(http.HandlerFunc(s.handleSpotifyResolve)))
+	mux.Handle("GET /api/sources/preview/stream/{token}", s.auth.RequireAuth(http.HandlerFunc(s.handlePreviewStream)))
+	mux.Handle("GET /api/sources/media-server", s.auth.RequireAuth(http.HandlerFunc(s.handleMediaServerStatus)))
+	mediaMutMW := s.auth.RequirePlaybackMutation
+	if s.cfg.Mode == "cloud" {
+		mediaMutMW = s.auth.RequireUserMutation
+	}
+	mux.Handle("POST /api/sources/media-server/connect", mediaMutMW(http.HandlerFunc(s.handleMediaServerConnect)))
+	mux.Handle("POST /api/sources/media-server/disconnect", mediaMutMW(http.HandlerFunc(s.handleMediaServerDisconnect)))
+	mux.Handle("GET /api/sources/subsonic/tracks", s.auth.RequireAuth(http.HandlerFunc(s.handleSubsonicTracks)))
+	mux.Handle("GET /api/sources/subsonic/playlists", s.auth.RequireAuth(http.HandlerFunc(s.handleSubsonicPlaylists)))
+	mux.Handle("GET /api/sources/subsonic/playlists/{id}", s.auth.RequireAuth(http.HandlerFunc(s.handleSubsonicPlaylistTracks)))
+	mux.Handle("GET /api/sources/subsonic/stream/{id}", s.auth.RequireAuth(http.HandlerFunc(s.handleSubsonicStream)))
+	mux.Handle("GET /api/sources/discover", s.auth.RequireAuth(http.HandlerFunc(s.handleDiscoverServers)))
+	mux.Handle("GET /api/sources/dlna/browse", s.auth.RequireAuth(http.HandlerFunc(s.handleDLNABrowse)))
+	mux.Handle("GET /api/sources/dlna/stream/{token}", s.auth.RequireAuth(http.HandlerFunc(s.handleDLNAStream)))
 
 	// User-scoped mutation endpoints (RequireUserMutation)
 	mux.Handle("POST /api/crates", s.auth.RequireUserMutation(http.HandlerFunc(s.handleSaveCrate)))
@@ -312,7 +345,7 @@ func (s *Server) rateLimitMiddleware(next http.Handler) http.Handler {
 		var limiter *security.RateLimiter
 		switch {
 		case p == "/auth/login" || p == "/auth/callback" || p == "/auth/logout" ||
-			p == "/api/stream/token" || p == "/api/relay/start":
+			p == "/api/stream/token" || p == "/api/relay/start" || p == "/api/sources/spotify/resolve":
 			limiter = s.rateStrict
 		case strings.HasPrefix(p, "/api/relay/") && strings.HasSuffix(p, "/chunk"):
 			limiter = s.rateRelay

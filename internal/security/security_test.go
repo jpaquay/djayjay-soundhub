@@ -40,7 +40,7 @@ func TestSecurityHeadersAndWriteJSONError(t *testing.T) {
 	if got := rec.Header().Get("Referrer-Policy"); got != "same-origin" {
 		t.Fatalf("Referrer-Policy = %q", got)
 	}
-	if got := rec.Header().Get("Permissions-Policy"); got != "camera=(), microphone=(), geolocation=(), midi=(self), speaker-selection=(self)" {
+	if got := rec.Header().Get("Permissions-Policy"); got != "camera=(), microphone=(self), geolocation=(), midi=(self), speaker-selection=(self)" {
 		t.Fatalf("Permissions-Policy = %q", got)
 	}
 	if got := rec.Header().Get("Strict-Transport-Security"); got != "max-age=63072000; includeSubDomains; preload" {

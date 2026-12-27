@@ -261,7 +261,7 @@ async function checkCamelotHelper(jsFiles) {
     path.join(JS_DIR, 'camelot.js'),
     path.join(JS_DIR, 'dsp-stem-eq.js'),
     path.join(JS_DIR, 'crate-dialog.js'),
-    path.join(JS_DIR, 'automix-view.js'),
+    path.join(JS_DIR, 'beatbox-view.js'),
     ...jsFiles,
   ];
   const seen = new Set();

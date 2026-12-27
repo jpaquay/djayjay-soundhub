@@ -208,7 +208,7 @@ export function evaluateSecurityHeaders(headers, isHttps = true) {
   const ppLower = pp.toLowerCase();
   const hasRestricted =
     ppLower.includes('camera=()') &&
-    ppLower.includes('microphone=()') &&
+    ppLower.includes('microphone=(self)') &&
     ppLower.includes('geolocation=()');
   results.push({
     id: 'header.permissions_policy',

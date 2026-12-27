@@ -84,6 +84,7 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 			"relay_available":  s.relay != nil,
 			"stream_ready":     streamPortEnabled && strings.TrimSpace(s.cfg.StreamPublicBaseURL) != "",
 		},
+		"sources": s.sources.Capabilities(),
 		"sse": map[string]any{
 			"max_clients":    16,
 			"active_clients": sseClients,

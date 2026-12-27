@@ -10,6 +10,7 @@ const SHELL_ASSETS = [
   './css/console.css',
   './css/mobile.css',
   './css/crate.css',
+  './css/beatbox.css',
   './js/theme-init.js',
   './js/dom.js',
   './js/icons.js',
@@ -31,11 +32,14 @@ const SHELL_ASSETS = [
   './js/profile-sync.js',
   './js/output-popover.js',
   './js/crate-dialog.js',
-  './js/automix-view.js',
+  './js/beatbox-engine.js',
+  './js/beatbox-view.js',
+  './js/quick-tour.js',
   './js/dj-console.js',
   './js/main.js',
   './js/workers/audio-analyzer.js',
   './js/worklets/pcm-uplink-processor.js',
+  './js/worklets/mic-capture-processor.js',
 ];
 
 self.addEventListener('install', (event) => {

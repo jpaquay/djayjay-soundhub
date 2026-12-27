@@ -83,6 +83,11 @@ type Config struct {
 	CastBridgeURL       string
 	DisableFFmpeg       bool
 	EnableTranscode     bool
+	SubsonicURL         string
+	SubsonicUser        string
+	SubsonicPass        string
+	DisableAudius       bool
+	EnableLANDiscovery  bool
 }
 
 // Load parses DJAYJAY_* and PORT environment variables followed by CLI flags,
@@ -311,6 +316,23 @@ func applyEnv(cfg *Config) {
 	if v, ok := os.LookupEnv("DJAYJAY_ENABLE_TRANSCODE"); ok {
 		cfg.EnableTranscode = parseBoolStr(v)
 	}
+	if v := env("DJAYJAY_SUBSONIC_URL"); v != "" {
+		cfg.SubsonicURL = v
+	}
+	if v := env("DJAYJAY_SUBSONIC_USER"); v != "" {
+		cfg.SubsonicUser = v
+	}
+	if v := env("DJAYJAY_SUBSONIC_PASS"); v != "" {
+		cfg.SubsonicPass = v
+	}
+	if v, ok := os.LookupEnv("DJAYJAY_DISABLE_AUDIUS"); ok {
+		cfg.DisableAudius = parseBoolStr(v)
+	}
+	if v, ok := os.LookupEnv("DJAYJAY_ENABLE_LAN_DISCOVERY"); ok {
+		cfg.EnableLANDiscovery = parseBoolStr(v)
+	} else {
+		cfg.EnableLANDiscovery = cfg.Mode != "cloud"
+	}
 }
 
 func applyFlags(cfg *Config, args []string) error {
@@ -363,6 +385,11 @@ func applyFlags(cfg *Config, args []string) error {
 	fs.StringVar(&cfg.CastBridgeURL, "cast-bridge-url", cfg.CastBridgeURL, "Cast HTTP bridge URL")
 	fs.BoolVar(&cfg.DisableFFmpeg, "disable-ffmpeg", cfg.DisableFFmpeg, "disable ffmpeg usage")
 	fs.BoolVar(&cfg.EnableTranscode, "enable-transcode", cfg.EnableTranscode, "enable ffmpeg transcoding")
+	fs.StringVar(&cfg.SubsonicURL, "subsonic-url", cfg.SubsonicURL, "OpenSubsonic / Navidrome server base URL")
+	fs.StringVar(&cfg.SubsonicUser, "subsonic-user", cfg.SubsonicUser, "OpenSubsonic / Navidrome username")
+	fs.StringVar(&cfg.SubsonicPass, "subsonic-pass", cfg.SubsonicPass, "OpenSubsonic / Navidrome password or token")
+	fs.BoolVar(&cfg.DisableAudius, "disable-audius", cfg.DisableAudius, "disable zero-login Audius streaming proxy")
+	fs.BoolVar(&cfg.EnableLANDiscovery, "enable-lan-discovery", cfg.EnableLANDiscovery, "enable LAN SSDP/mDNS media server discovery (local mode only)")
 
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -430,6 +457,11 @@ func (c *Config) Normalize() {
 	}
 	if c.DisableFFmpeg {
 		c.EnableTranscode = false
+	}
+	c.SubsonicURL = strings.TrimRight(strings.TrimSpace(c.SubsonicURL), "/")
+	c.SubsonicUser = strings.TrimSpace(c.SubsonicUser)
+	if c.Mode == "cloud" {
+		c.EnableLANDiscovery = false
 	}
 }
 

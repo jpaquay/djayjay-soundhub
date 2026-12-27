@@ -356,14 +356,55 @@ async function checkLayoutMetrics(cdp, label, { requireMobileBooth = false, requ
     const deckA = findVisibleRect(['.deck-panel.deck-a', '.deck-a']);
     const deckB = findVisibleRect(['.deck-panel.deck-b', '.deck-b']);
     const mixer = findVisibleRect(['.mixer-column']);
+    const header = findVisibleRect(['.app-header']);
+    const modeSwitch = findVisibleRect(['.header-mode-switch']);
+    const headerControls = findVisibleRect(['.header-controls']);
+    const checkNoInnerXOverflow = (sel) => {
+      const el = document.querySelector(sel);
+      if (!el) return null;
+      return { sel, scrollWidth: el.scrollWidth, clientWidth: el.clientWidth };
+    };
+    const panelScrolls = [
+      checkNoInnerXOverflow('.deck-a'),
+      checkNoInnerXOverflow('.deck-b'),
+      checkNoInnerXOverflow('.mixer-column'),
+    ].filter(Boolean);
 
-    return { innerWidth, innerHeight, scrollWidth, scrollY, waveStrip, crossfader, mixDock, deckA, deckB, mixer };
+    return {
+      innerWidth,
+      innerHeight,
+      scrollWidth,
+      scrollY,
+      waveStrip,
+      crossfader,
+      mixDock,
+      deckA,
+      deckB,
+      mixer,
+      header,
+      modeSwitch,
+      headerControls,
+      panelScrolls,
+    };
   })()`);
 
   if (metrics.scrollWidth > metrics.innerWidth) {
     throw new Error(
       `[${label}] Horizontal overflow detected: scrollWidth=${metrics.scrollWidth} > innerWidth=${metrics.innerWidth}`
     );
+  }
+
+  if (metrics.header && metrics.modeSwitch && metrics.headerControls) {
+    if (metrics.modeSwitch.right > metrics.headerControls.left + 1) {
+      throw new Error(
+        `[${label}] Header collision: modeSwitch.right=${metrics.modeSwitch.right.toFixed(1)} > headerControls.left=${metrics.headerControls.left.toFixed(1)}`
+      );
+    }
+    if (metrics.modeSwitch.top < metrics.header.top - 2 || metrics.modeSwitch.bottom > metrics.header.bottom + 2) {
+      throw new Error(
+        `[${label}] Mode switch clips outside header: mode=${JSON.stringify(metrics.modeSwitch)} vs header=${JSON.stringify(metrics.header)}`
+      );
+    }
   }
 
   if (requireSideBySideDecks) {
@@ -375,6 +416,15 @@ async function checkLayoutMetrics(cdp, label, { requireMobileBooth = false, requ
         `[${label}] Expected Deck A and Deck B side-by-side on the same row, got deckA=${JSON.stringify(metrics.deckA)} deckB=${JSON.stringify(metrics.deckB)}`
       );
     }
+    if (requireMixerInViewport) {
+      for (const ps of metrics.panelScrolls) {
+        if (ps.scrollWidth > ps.clientWidth + 2) {
+          throw new Error(
+            `[${label}] Horizontal clipping inside ${ps.sel}: scrollWidth=${ps.scrollWidth} > clientWidth=${ps.clientWidth}`
+          );
+        }
+      }
+    }
   }
 
   if (requireMixerInViewport) {
@@ -384,6 +434,18 @@ async function checkLayoutMetrics(cdp, label, { requireMobileBooth = false, requ
   }
 
   if (requireMobileBooth) {
+    if (metrics.deckA && metrics.deckB) {
+      if (metrics.deckB.top < metrics.deckA.bottom - 1) {
+        throw new Error(
+          `[${label}] Mobile portrait Deck A/B overlap: deckA.bottom=${metrics.deckA.bottom.toFixed(1)}, deckB.top=${metrics.deckB.top.toFixed(1)}`
+        );
+      }
+      if (metrics.deckA.right > metrics.innerWidth + 1 || metrics.deckB.right > metrics.innerWidth + 1) {
+        throw new Error(
+          `[${label}] Mobile portrait deck overflows right edge (${metrics.innerWidth}): deckA=${JSON.stringify(metrics.deckA)} deckB=${JSON.stringify(metrics.deckB)}`
+        );
+      }
+    }
     if (!metrics.waveStrip) {
       throw new Error(`[${label}] Sticky dual-waveform strip not found/visible`);
     }
@@ -546,6 +608,38 @@ async function main() {
     const desktopProPath = path.join(opts.out, 'desktop-pro.png');
     await capturePng(cdp, desktopProPath);
 
+    // 1b. Desktop Party Mode (1440x900)
+    await cdp.eval(`(() => { document.querySelector('[data-mode-pick="party"]')?.click(); })()`);
+    await sleep(300);
+    const mDesktopParty = await checkLayoutMetrics(cdp, '1440x900 party');
+    await capturePng(cdp, path.join(opts.out, 'desktop-party.png'));
+
+    // 1c. Desktop Beatbox Studio (1440x900)
+    await cdp.eval(`(async () => {
+      document.querySelector('[data-mode-pick="beatbox"]')?.click();
+      await new Promise((r) => setTimeout(r, 250));
+      const pad = document.querySelector('.beatbox-pad');
+      if (pad) pad.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      const step = document.querySelector('.beatbox-step');
+      if (step) step.click();
+    })()`);
+    await sleep(300);
+    const mDesktopBeatbox = await checkLayoutMetrics(cdp, '1440x900 beatbox');
+    await capturePng(cdp, path.join(opts.out, 'desktop-beatbox.png'));
+
+    // 1d. Guide Modal & Quick Tour smoke check, then return to Pro for Daylight shot
+    await cdp.eval(`(async () => {
+      document.getElementById('btn-open-guide')?.click();
+      await new Promise((r) => setTimeout(r, 200));
+      const tourBtn = Array.from(document.querySelectorAll('#guide-dialog button')).find((b) => (b.textContent || '').includes('Interactive Quick Tour'));
+      tourBtn?.click();
+      await new Promise((r) => setTimeout(r, 200));
+      const closeTourBtn = document.querySelector('#tour-card button[aria-label="Close tour"]');
+      closeTourBtn?.click();
+      document.querySelector('[data-mode-pick="pro"]')?.click();
+    })()`);
+    await sleep(300);
+
     // 2. Desktop Daylight Studio (1440x900)
     await switchTheme(cdp, ['daylight', 'daylight-studio'], 'Daylight Studio');
     const mDesktopDaylight = await checkLayoutMetrics(cdp, '1440x900 daylight');
@@ -560,6 +654,29 @@ async function main() {
     const mobileTabs = await checkMobileStageTabs(cdp);
     const mobilePortraitPath = path.join(opts.out, 'mobile-portrait.png');
     await capturePng(cdp, mobilePortraitPath);
+
+    // 3b. Mobile Beatbox Studio (390x844)
+    await cdp.eval(`(() => { document.querySelector('[data-mode-pick="beatbox"]')?.click(); })()`);
+    await sleep(300);
+    const mMobileBeatbox = await checkLayoutMetrics(cdp, '390x844 beatbox');
+    await capturePng(cdp, path.join(opts.out, 'mobile-beatbox.png'));
+    await cdp.eval(`(() => { document.querySelector('[data-mode-pick="party"]')?.click(); })()`);
+    await sleep(250);
+
+    // 3c. Mobile Crate Bottom Sheet (390x844)
+    await cdp.eval(`(async () => {
+      document.getElementById('btn-open-crate')?.click();
+      const deadline = Date.now() + 2500;
+      while (Date.now() < deadline) {
+        if (document.querySelector('#crate-dialog .crate-row')) break;
+        await new Promise((r) => setTimeout(r, 150));
+      }
+    })()`);
+    await sleep(250);
+    const mMobileCrate = await checkLayoutMetrics(cdp, '390x844 crate');
+    await capturePng(cdp, path.join(opts.out, 'mobile-crate.png'));
+    await cdp.eval(`(() => { document.getElementById('crate-dialog')?.close(); })()`);
+    await sleep(200);
 
     await switchTheme(cdp, ['oled', 'midnight-oled'], 'Midnight OLED');
     const mMobileOled = await checkLayoutMetrics(cdp, '390x844 oled', { requireMobileBooth: true });
@@ -600,9 +717,11 @@ async function main() {
       );
     }
 
-    // Copy 4 curated screenshots to docs/screenshots/
+    // Copy curated screenshots to docs/screenshots/
     const curated = [
       'desktop-pro.png',
+      'desktop-party.png',
+      'desktop-beatbox.png',
       'mobile-portrait.png',
       'mobile-oled.png',
       'desktop-daylight.png',
@@ -622,8 +741,12 @@ async function main() {
           mobileTabsChecked: mobileTabs.length,
           viewports: {
             desktopGlass: `${mDesktopGlass.scrollWidth}/${mDesktopGlass.innerWidth}`,
+            desktopParty: `${mDesktopParty.scrollWidth}/${mDesktopParty.innerWidth}`,
+            desktopBeatbox: `${mDesktopBeatbox.scrollWidth}/${mDesktopBeatbox.innerWidth}`,
             desktopDaylight: `${mDesktopDaylight.scrollWidth}/${mDesktopDaylight.innerWidth}`,
             mobileGlass: `${mMobileGlass.scrollWidth}/${mMobileGlass.innerWidth}`,
+            mobileBeatbox: `${mMobileBeatbox.scrollWidth}/${mMobileBeatbox.innerWidth}`,
+            mobileCrate: `${mMobileCrate.scrollWidth}/${mMobileCrate.innerWidth}`,
             mobileOled: `${mMobileOled.scrollWidth}/${mMobileOled.innerWidth}`,
             mobileDaylight: `${mMobileDaylight.scrollWidth}/${mMobileDaylight.innerWidth}`,
             mobileLandscape: `${mLandscape.scrollWidth}/${mLandscape.innerWidth}`,

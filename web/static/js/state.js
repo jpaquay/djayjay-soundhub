@@ -1,7 +1,13 @@
 const VALID_THEMES = new Set(['glass', 'oled', 'daylight']);
-const VALID_DENSITIES = new Set(['pro', 'party', 'automix']);
-const VALID_MOBILE_STAGES = new Set(['deckA', 'mixer', 'deckB', 'pads', 'crate', 'auto']);
+const VALID_DENSITIES = new Set(['party', 'pro', 'beatbox']);
 const VALID_ROUTING_MODES = new Set(['auto', 'direct', 'live_relay']);
+
+function readInitialDensity() {
+  if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+    return 'party';
+  }
+  return 'pro';
+}
 
 function readInitialTheme() {
   if (typeof document !== 'undefined') {
@@ -63,9 +69,12 @@ let toastSeq = 0;
 
 let state = {
   theme: readInitialTheme(),
-  density: 'pro',
-  mobileStage: 'deckA',
+  density: readInitialDensity(),
   waveZoomSec: 8,
+  autoGainEnabled: true,
+  autoCueEnabled: true,
+  autoSyncEnabled: true,
+  autoFadeActive: null,
   autoGainTargetLufs: -14,
   auth: {
     mode: 'none',
@@ -127,10 +136,25 @@ let state = {
   localFiles: [],
   libraryTracks: [],
   crates: [],
+  sourceCaps: {
+    audius_enabled: true,
+    spotify_match_enabled: true,
+    subsonic_connected: false,
+    lan_discovery_enabled: false,
+  },
+  mediaServer: {
+    connected: false,
+    url: '',
+    host: '',
+    username: '',
+    type: '',
+  },
+  discoveredServers: [],
   crate: {
     open: false,
+    targetDeck: null,
     query: '',
-    source: 'all',
+    source: 'stream',
     harmonicOnly: false,
     items: [],
     queue: [],
@@ -192,19 +216,40 @@ export const actions = {
   },
 
   setDensity(density) {
-    if (!VALID_DENSITIES.has(density) || state.density === density) {
+    const mapped = density === 'automix' ? 'party' : density;
+    if (!VALID_DENSITIES.has(mapped) || state.density === mapped) {
       return;
     }
-    store.setState({ density });
-    actions.announce(`Console density set to ${density}`);
+    store.setState({ density: mapped });
+    actions.announce(`Console mode set to ${mapped}`);
   },
 
-  setMobileStage(stage) {
-    if (!VALID_MOBILE_STAGES.has(stage) || state.mobileStage === stage) {
-      return;
-    }
-    store.setState({ mobileStage: stage });
-    actions.announce(`Mobile stage switched to ${stage}`);
+  setAutoGainEnabled(enabled) {
+    store.setState({ autoGainEnabled: Boolean(enabled) });
+  },
+
+  setAutoCueEnabled(enabled) {
+    store.setState({ autoCueEnabled: Boolean(enabled) });
+  },
+
+  setAutoSyncEnabled(enabled) {
+    store.setState({ autoSyncEnabled: Boolean(enabled) });
+  },
+
+  setAutoFadeActive(targetDeck) {
+    store.setState({ autoFadeActive: targetDeck === 'A' || targetDeck === 'B' ? targetDeck : null });
+  },
+
+  setSourceCaps(caps) {
+    store.setState({ sourceCaps: { ...state.sourceCaps, ...(caps || {}) } });
+  },
+
+  setMediaServer(info) {
+    store.setState({ mediaServer: { ...state.mediaServer, ...(info || {}) } });
+  },
+
+  setDiscoveredServers(servers) {
+    store.setState({ discoveredServers: Array.isArray(servers) ? servers : [] });
   },
 
   setWaveZoomSec(sec) {
@@ -351,9 +396,13 @@ export const actions = {
     store.setState({ crates: Array.isArray(crates) ? crates : [] });
   },
 
-  setCrateOpen(open) {
+  setCrateOpen(open, targetDeck = null) {
     store.setState({
-      crate: { ...state.crate, open: Boolean(open) },
+      crate: {
+        ...state.crate,
+        open: Boolean(open),
+        targetDeck: open ? (targetDeck === 'A' || targetDeck === 'B' ? targetDeck : state.crate.targetDeck) : null,
+      },
     });
   },
 

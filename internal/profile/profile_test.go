@@ -65,6 +65,12 @@ func TestValidationAndQuotas(t *testing.T) {
 	if _, err := ValidatePreferences(Preferences{WaveZoomSec: 99}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("expected invalid wave zoom error, got %v", err)
 	}
+	if got, err := ValidatePreferences(Preferences{Density: "automix"}); err != nil || got.Density != "party" {
+		t.Fatalf("expected legacy automix density to coerce to party, got %+v err=%v", got, err)
+	}
+	if got, err := ValidatePreferences(Preferences{Density: "beatbox"}); err != nil || got.Density != "beatbox" {
+		t.Fatalf("expected beatbox density to validate, got %+v err=%v", got, err)
+	}
 	if _, err := ValidateTrackCues(TrackCues{TrackKey: "demo-1", BPM: 999}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("expected invalid BPM error, got %v", err)
 	}

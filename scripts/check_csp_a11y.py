@@ -584,7 +584,7 @@ def check_repo_oss_hygiene_and_secrets() -> int:
     skip_dirs = {".git", "node_modules", "dist", "build"}
     binary_exts = {
         ".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico", ".woff", ".woff2",
-        ".ttf", ".mp3", ".flac", ".wav", ".ogg", ".m4a", ".pdf", ".zip",
+        ".ttf", ".mp3", ".flac", ".wav", ".ogg", ".m4a", ".mp4", ".pdf", ".zip",
     }
 
     scanned = 0

@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="./css/console.css?v=__ASSET_V__">
   <link rel="stylesheet" href="./css/mobile.css?v=__ASSET_V__">
   <link rel="stylesheet" href="./css/crate.css?v=__ASSET_V__">
+  <link rel="stylesheet" href="./css/beatbox.css?v=__ASSET_V__">
   <script src="./js/theme-init.js?v=__ASSET_V__"></script>
   <script src="./js/nd-analytics.js?v=__ASSET_V__" defer></script>
   <script type="module" src="./js/main.js?v=__ASSET_V__"></script>
@@ -27,8 +28,14 @@
         <span class="brand-name">DJayJay<span class="brand-suffix"> SoundHub</span></span>
       </div>
 
+      <div class="header-mode-switch" role="tablist" aria-label="Booth mode">
+        <button type="button" role="tab" class="mode-tab-btn" data-mode-pick="party" aria-selected="false">Party</button>
+        <button type="button" role="tab" class="mode-tab-btn mode-tab-pro" data-mode-pick="pro" aria-selected="false">Pro</button>
+        <button type="button" role="tab" class="mode-tab-btn" data-mode-pick="beatbox" aria-selected="false">Beatbox</button>
+      </div>
+
       <div class="header-controls">
-        <button id="btn-open-crate" class="btn btn-header btn-header-quiet" type="button" aria-haspopup="dialog" aria-controls="crate-dialog" title="Open Crate and Local Files (Cmd+K)" aria-label="Open Crate and Local Files">
+        <button id="btn-open-crate" class="btn btn-header btn-header-quiet" type="button" aria-haspopup="dialog" aria-controls="crate-dialog" title="Open Crate (Cmd+K)" aria-label="Open Crate">
           <span class="btn-icon" data-icon="search" aria-hidden="true"></span>
           <span class="btn-label">Crate</span>
         </button>
@@ -36,6 +43,10 @@
         <button id="btn-output-router" class="btn btn-header btn-header-quiet" type="button" popovertarget="output-popover" aria-haspopup="dialog" aria-label="Audio Outputs">
           <span class="btn-icon" data-icon="speaker" aria-hidden="true"></span>
           <span class="btn-label">Outputs</span>
+        </button>
+
+        <button id="btn-open-guide" class="btn btn-header btn-header-quiet btn-header-icon" type="button" aria-haspopup="dialog" aria-controls="guide-dialog" title="Beginner Quick Tour and Video Guide" aria-label="Quick Tour and Guide">
+          <span class="btn-icon" data-icon="help" aria-hidden="true"></span>
         </button>
 
         <button id="btn-theme-toggle" class="btn btn-header btn-header-quiet btn-header-icon" type="button" popovertarget="theme-popover" aria-haspopup="dialog" aria-controls="theme-popover" title="Switch appearance theme" aria-label="Appearance">
@@ -53,16 +64,7 @@
     </header>
 
     <main id="main-content" class="app-main">
-      <section id="panel-console" class="tab-panel active" role="region" aria-label="DJ Booth" tabindex="0">
-        <div class="mobile-stage-tabs" role="tablist" aria-label="Mobile booth stage">
-          <button type="button" role="tab" class="stage-tab-btn active" aria-selected="true">Deck A</button>
-          <button type="button" role="tab" class="stage-tab-btn" aria-selected="false">Mixer</button>
-          <button type="button" role="tab" class="stage-tab-btn" aria-selected="false">Deck B</button>
-          <button type="button" role="tab" class="stage-tab-btn" aria-selected="false">Pads</button>
-          <button type="button" role="tab" class="stage-tab-btn" aria-selected="false">Crate</button>
-          <button type="button" role="tab" class="stage-tab-btn" aria-selected="false">Auto</button>
-        </div>
-      </section>
+      <section id="panel-console" class="tab-panel active" role="region" aria-label="DJ Booth" tabindex="0"></section>
     </main>
 
     <footer class="app-footer" role="contentinfo">
@@ -109,7 +111,9 @@
   </div>
   <div id="output-popover" popover="auto" class="output-popover" aria-label="Audio output routing"></div>
   <div id="profile-popover" popover="auto" class="profile-popover" aria-label="DJ Profile and Cloud Sync"></div>
-  <dialog id="crate-dialog" class="crate-dialog" aria-label="SoundHub Crate and Local Loader"></dialog>
+  <dialog id="crate-dialog" class="crate-dialog" aria-label="SoundHub Crate and Media Loader"></dialog>
+  <dialog id="guide-dialog" class="crate-dialog guide-dialog" aria-label="Beginner Quick Tour and Video Guide"></dialog>
+  <aside id="tour-card" class="tour-card hidden" role="dialog" aria-label="Interactive Quick Tour"></aside>
   <dialog id="privacy-dialog" class="crate-dialog privacy-dialog" aria-labelledby="privacy-dialog-title">
     <div class="crate-dialog-inner">
       <div class="crate-dialog-head">
@@ -121,9 +125,10 @@
         </form>
       </div>
       <div class="crate-dialog-body">
-        <p class="privacy-lead">DJayJay SoundHub keeps your audio files on your device and isolates signed-in DJ profiles.</p>
+        <p class="privacy-lead">DJayJay SoundHub keeps local files and Beatbox mic samples on your device and isolates signed-in DJ profiles.</p>
         <ul class="privacy-list">
-          <li><strong>Zero-upload local audio:</strong> Local audio files and folders stay strictly in your browser via Web Audio API and local IndexedDB cache. Nothing is uploaded to the server.</li>
+          <li><strong>Zero-upload local audio and Beatbox mic:</strong> Local audio files, folders, and Beatbox microphone captures stay strictly in your browser via Web Audio API and local IndexedDB cache. Nothing is uploaded to the server.</li>
+          <li><strong>Same-origin streaming and media servers:</strong> Public stream discovery (Audius), Spotify link matching, and optional personal OpenSubsonic or local DLNA media servers proxy strictly through same-origin endpoints without storing external credentials in the browser.</li>
           <li><strong>Google Sign-In and Demo mode:</strong> Mix immediately in Demo mode using built-in Web Audio tracks. Signing in with Google (OAuth 2.0 PKCE or Cloud IAP) sets an HttpOnly, SameSite=Lax, AES-256-GCM encrypted session cookie (<code>djayjay_session</code>).</li>
           <li><strong>Isolated DJ profiles:</strong> When signed in on hosted deployments, your preferences, saved crates, hot cues, and MIDI mappings live under your private <code>djayjay_users/{uid}</code> Firestore document (or local SQLite when self-hosted). Export JSON or reset anytime in your profile menu.</li>
           <li><strong>Essential and opt-out analytics:</strong> Hosted <code>*.netdev.be</code> instances run minimal GA4 estate analytics (zero ads, zero PII) that you can decline anytime via <strong>Cookies</strong>. Local and self-hosted deployments send zero telemetry.</li>

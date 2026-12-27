@@ -236,6 +236,10 @@ export class AudioEngine {
     this.monitorOverride = false;
     this.autoGainEnabled = true;
     this.autoGainTargetLufs = -14;
+    this.autoCueEnabled = true;
+    this.autoSyncEnabled = true;
+    this.autoFadeRaf = 0;
+    this.autoFadeCancel = null;
     this.sinkId = this.#readSavedSinkId();
 
     this.decks = {
@@ -566,6 +570,7 @@ export class AudioEngine {
       deck.cues = synth.cues.slice();
       deck.mixInMs = synth.track.mix_in_ms;
       deck.mixOutMs = synth.track.mix_out_ms;
+      this.#applyAutoCue(deck);
       this.#emitState(deck.id);
       return this.getDeckState(deck.id);
     }
@@ -584,6 +589,7 @@ export class AudioEngine {
           deck.audioBuffer = audioBuffer;
           deck.durationSec = audioBuffer.duration;
           deck.zoomedPeaks = buildZoomedPeaksFromBuffer(audioBuffer);
+          this.#applyAutoCue(deck);
           if (trackInfo.provenance !== 'measured' || !deck.persistedPeaks) {
             this.#dispatchWorkerAnalysis(deck.track.id, audioBuffer);
           }
@@ -600,12 +606,13 @@ export class AudioEngine {
       return this.getDeckState(deck.id);
     }
 
-    // 3. Server Library Track (./api/audio/{id})
-    const trackUrl = trackInfo?.url || `${this.apiBase}api/audio/${encodeURIComponent(trackInfo.id)}`;
+    // 3. Server Library or Proxied Streaming / Media Server Track (Audius, OpenSubsonic, Preview, DLNA)
+    const trackUrl = trackInfo?.stream_url || trackInfo?.url || `${this.apiBase}api/audio/${encodeURIComponent(trackInfo.id)}`;
     deck.track.url = trackUrl;
 
     const bufferLimitSec = isLowResourceDevice() ? 210 : 360;
-    const preferBuffer = durationHint > 0 && durationHint <= bufferLimitSec;
+    const isRemoteSource = source === 'audius' || source === 'subsonic' || source === 'preview' || source === 'dlna';
+    const preferBuffer = (durationHint > 0 && durationHint <= bufferLimitSec) || (isRemoteSource && durationHint === 0);
 
     if (preferBuffer) {
       const controller = new AbortController();
@@ -613,8 +620,15 @@ export class AudioEngine {
       try {
         const res = await fetch(trackUrl, { signal: controller.signal, credentials: 'same-origin' });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const contentLen = Number(res.headers.get('content-length') || 0);
+        if (contentLen > 25 * 1024 * 1024) {
+          throw new Error('stream exceeds buffer threshold');
+        }
         const arrayBuf = await res.arrayBuffer();
         if (deck.loadSeq !== loadSeq || this.destroyed) return null;
+        if (arrayBuf.byteLength > 25 * 1024 * 1024) {
+          throw new Error('stream exceeds buffer threshold');
+        }
 
         const audioBuffer = await this.ctx.decodeAudioData(arrayBuf);
         if (deck.loadSeq !== loadSeq || this.destroyed) return null;
@@ -624,6 +638,7 @@ export class AudioEngine {
         deck.audioBuffer = audioBuffer;
         deck.durationSec = audioBuffer.duration;
         deck.zoomedPeaks = buildZoomedPeaksFromBuffer(audioBuffer);
+        this.#applyAutoCue(deck);
 
         if (trackInfo?.provenance !== 'measured' || !deck.persistedPeaks) {
           this.#dispatchWorkerAnalysis(deck.track.id, audioBuffer);
@@ -793,10 +808,17 @@ export class AudioEngine {
     src.start(this.ctx.currentTime, clampedOffset);
   }
 
-  async play(deckId) {
+  async play(deckId, opts = {}) {
     const deck = this.#getDeck(deckId);
     if (!deck.track || deck.playing) return;
     await this.resume();
+
+    if (opts?.autoSync && this.autoSyncEnabled) {
+      const other = this.decks[deck.id === 'A' ? 'B' : 'A'];
+      if (other.playing && other.track) {
+        this.syncDeck(deck.id);
+      }
+    }
 
     if (deck.mode === 'buffer' && deck.audioBuffer) {
       const startAt = deck.pausedAtSec >= deck.durationSec ? 0 : deck.pausedAtSec;
@@ -841,12 +863,12 @@ export class AudioEngine {
     this.#emitState(deck.id);
   }
 
-  async togglePlay(deckId) {
+  async togglePlay(deckId, opts = {}) {
     const deck = this.#getDeck(deckId);
     if (deck.playing) {
       this.pause(deckId);
     } else {
-      await this.play(deckId);
+      await this.play(deckId, opts);
     }
   }
 
@@ -1252,6 +1274,155 @@ export class AudioEngine {
       this.#applyDeckTrim(this.decks[id]);
       this.#emitState(id);
     }
+  }
+
+  setAutoCue(enabled) {
+    this.autoCueEnabled = Boolean(enabled);
+  }
+
+  setAutoSync(enabled) {
+    this.autoSyncEnabled = Boolean(enabled);
+  }
+
+  #detectFirstBeatSec(audioBuffer) {
+    if (!audioBuffer || audioBuffer.length === 0) return 0;
+    const sr = audioBuffer.sampleRate || 44100;
+    const ch0 = audioBuffer.getChannelData(0);
+    const ch1 = audioBuffer.numberOfChannels > 1 ? audioBuffer.getChannelData(1) : null;
+    const frameLen = Math.max(128, Math.floor(sr * 0.02));
+    const maxScan = Math.min(ch0.length, Math.floor(sr * 30));
+    const threshold = 0.016;
+
+    for (let start = 0; start + frameLen <= maxScan; start += frameLen) {
+      let sumSq = 0;
+      for (let i = start; i < start + frameLen; i += 1) {
+        const s = ch1 ? 0.5 * (ch0[i] + ch1[i]) : ch0[i];
+        sumSq += s * s;
+      }
+      const rms = Math.sqrt(sumSq / frameLen);
+      if (rms >= threshold) {
+        const sec = start / sr;
+        return sec < 0.04 ? 0 : Math.max(0, sec - 0.015);
+      }
+    }
+    return 0;
+  }
+
+  #applyAutoCue(deck) {
+    if (!this.autoCueEnabled || !deck.audioBuffer) return;
+    const detected = deck.mixInMs > 0 && deck.mixInMs < deck.durationSec * 1000
+      ? deck.mixInMs / 1000
+      : this.#detectFirstBeatSec(deck.audioBuffer);
+    const cuePos = clamp(detected, 0, Math.max(0, deck.durationSec - 0.25));
+    if (deck.cues[0] === null || deck.cues[0] === undefined) {
+      deck.cues[0] = cuePos;
+    }
+    deck.pausedAtSec = cuePos;
+    deck.startOffsetSec = cuePos;
+  }
+
+  cancelAutoFade() {
+    if (this.autoFadeRaf) {
+      cancelAnimationFrame(this.autoFadeRaf);
+      this.autoFadeRaf = 0;
+    }
+    if (typeof this.autoFadeCancel === 'function') {
+      const fn = this.autoFadeCancel;
+      this.autoFadeCancel = null;
+      fn();
+    }
+  }
+
+  async autoFadeTo(targetDeck, durationSec = 4.0, onProgress = null) {
+    const target = targetDeck === 'B' ? 'B' : 'A';
+    const other = target === 'A' ? 'B' : 'A';
+    this.cancelAutoFade();
+    await this.resume();
+
+    const targetSt = this.#getDeck(target);
+    const otherSt = this.#getDeck(other);
+    if (!targetSt.track) {
+      throw new Error(`Load a track on Deck ${target} first`);
+    }
+    if (!targetSt.playing) {
+      await this.play(target, { autoSync: this.autoSyncEnabled });
+    }
+
+    const startVal = this.crossfader;
+    const endVal = target === 'A' ? 0 : 1;
+    const durMs = clamp(Number(durationSec) || 4.0, 0.5, 12) * 1000;
+    const t0 = performance.now();
+
+    return new Promise((resolve) => {
+      let finished = false;
+      this.autoFadeCancel = () => {
+        if (!finished) {
+          finished = true;
+          resolve(false);
+        }
+      };
+
+      const step = (now) => {
+        if (finished || this.destroyed) return;
+        const t = clamp((now - t0) / durMs, 0, 1);
+        const eased = 0.5 - 0.5 * Math.cos(Math.PI * t);
+        const v = startVal + (endVal - startVal) * eased;
+        this.setCrossfader(v);
+        if (typeof onProgress === 'function') {
+          onProgress(v);
+        }
+        if (t >= 1) {
+          finished = true;
+          this.autoFadeRaf = 0;
+          this.autoFadeCancel = null;
+          setTimeout(() => {
+            if (!this.destroyed && otherSt.playing && Math.abs(this.crossfader - endVal) < 0.05) {
+              this.pause(other);
+            }
+          }, 150);
+          resolve(true);
+          return;
+        }
+        this.autoFadeRaf = requestAnimationFrame(step);
+      };
+      this.autoFadeRaf = requestAnimationFrame(step);
+    });
+  }
+
+  captureDeckSlice(deckId, beats = 4) {
+    const deck = this.#getDeck(deckId);
+    if (!deck.audioBuffer || !this.ctx) {
+      return null;
+    }
+    const buf = deck.audioBuffer;
+    const sr = buf.sampleRate;
+    const beatSec = 60 / clamp(deck.bpm || 120, 45, 240);
+    let startSec = this.getPlayheadSec(deck.id);
+    let durSec = Math.min(8.0, Math.max(0.25, (Number(beats) || 4) * beatSec));
+    if (deck.loop.active && deck.loop.endSec > deck.loop.startSec) {
+      startSec = deck.loop.startSec;
+      durSec = Math.min(8.0, deck.loop.endSec - deck.loop.startSec);
+    }
+    const startSample = clamp(Math.floor(startSec * sr), 0, Math.max(0, buf.length - 1));
+    const len = clamp(Math.floor(durSec * sr), 128, buf.length - startSample);
+    const slice = this.ctx.createBuffer(buf.numberOfChannels, len, sr);
+    const fadeLen = Math.min(Math.floor(sr * 0.005), Math.floor(len / 4));
+
+    for (let ch = 0; ch < buf.numberOfChannels; ch += 1) {
+      const srcData = buf.getChannelData(ch);
+      const dstData = slice.getChannelData(ch);
+      for (let i = 0; i < len; i += 1) {
+        let s = srcData[startSample + i];
+        if (fadeLen > 0 && i < fadeLen) s *= i / fadeLen;
+        if (fadeLen > 0 && i >= len - fadeLen) s *= (len - 1 - i) / fadeLen;
+        dstData[i] = s;
+      }
+    }
+    const baseTitle = String(deck.track?.title || `Deck ${deck.id}`).slice(0, 14);
+    return {
+      buffer: slice,
+      label: `${deck.id}: ${baseTitle}`,
+    };
   }
 
   setAutoGainTargetLufs(targetLufs) {

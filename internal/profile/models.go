@@ -194,8 +194,10 @@ func ValidatePreferences(in Preferences) (Preferences, error) {
 		out.Density = def.Density
 	}
 	switch strings.ToLower(strings.TrimSpace(out.Density)) {
-	case "pro", "party", "automix":
+	case "pro", "party", "beatbox":
 		out.Density = strings.ToLower(strings.TrimSpace(out.Density))
+	case "automix":
+		out.Density = "party"
 	default:
 		return Preferences{}, fmt.Errorf("%w: invalid density %q", ErrInvalid, in.Density)
 	}

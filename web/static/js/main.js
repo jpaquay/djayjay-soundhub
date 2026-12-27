@@ -1,4 +1,4 @@
-import { apiBase, apiGet, apiPost, apiPut, subscribeEvents } from './api.js';
+import { apiBase, apiGet, apiPost, apiPut, resolveApiUrl, subscribeEvents } from './api.js';
 import { h, clear, mount } from './dom.js';
 import { icon } from './icons.js';
 import { store, actions } from './state.js';
@@ -26,6 +26,8 @@ import {
 import { initDjConsole, onActivate as onConsoleActivate } from './dj-console.js';
 import { initOutputPopover, refreshBrowserAudioDevices, refreshOutputs, updateOutputsInPlace } from './output-popover.js';
 import { initCrateDialog, openCrate } from './crate-dialog.js';
+import { BeatboxEngine } from './beatbox-engine.js';
+import { initQuickTour, openGuideDialog, stopQuickTour } from './quick-tour.js';
 
 let sseCleanup = null;
 let midiController = null;
@@ -140,6 +142,7 @@ const engine = new AudioEngine({
     saveTrackCues(ctx, track, cues, deckState);
   },
 });
+const beatbox = new BeatboxEngine(engine);
 
 async function loadDeck(deckId, track) {
   const key = deckId === 'B' ? 'B' : 'A';
@@ -153,7 +156,7 @@ async function loadDeck(deckId, track) {
   }
 
   const reason = String(track.playable_reason || 'native').toLowerCase();
-  if (reason === 'drm_m4p' || reason === 'unsupported') {
+  if (reason === 'drm_m4p' || reason === 'unsupported' || reason === 'unmatched') {
     actions.updateDeck(key, {
       track,
       trackId: track.id ?? null,
@@ -163,7 +166,12 @@ async function loadDeck(deckId, track) {
       error: reason,
       loading: false,
     });
-    actions.pushToast('Track cannot be decoded locally due to format or DRM.', 'alert');
+    actions.pushToast(
+      reason === 'unmatched'
+        ? 'Track could not be matched to a playable source.'
+        : 'Track cannot be decoded locally due to format or DRM.',
+      'alert',
+    );
     return false;
   }
 
@@ -186,6 +194,9 @@ async function loadDeck(deckId, track) {
   });
 
   let enriched = { ...track, source };
+  if (typeof enriched.stream_url === 'string' && enriched.stream_url.startsWith('./')) {
+    enriched.stream_url = resolveApiUrl(enriched.stream_url.slice(2));
+  }
   if (source === 'library' && track.id != null) {
     const cached = actions.getCachedAnalysis(track.id);
     if (cached) {
@@ -530,6 +541,7 @@ function wireGlobalShortcuts() {
     const themePopover = document.getElementById('theme-popover');
     const profilePopover = document.getElementById('profile-popover');
     const dialog = document.getElementById('crate-dialog');
+    const guideDialog = document.getElementById('guide-dialog');
     const privacyDialog = document.getElementById('privacy-dialog');
 
     if (ev.key === 'Escape') {
@@ -537,11 +549,13 @@ function wireGlobalShortcuts() {
       if (themePopover && themePopover.matches(':popover-open')) themePopover.hidePopover();
       if (profilePopover && profilePopover.matches(':popover-open')) profilePopover.hidePopover();
       if (dialog && dialog.open) dialog.close();
+      if (guideDialog && guideDialog.open) guideDialog.close();
       if (privacyDialog && privacyDialog.open) privacyDialog.close();
+      stopQuickTour();
       return;
     }
 
-    if (dialog?.open || privacyDialog?.open) return;
+    if (dialog?.open || guideDialog?.open || privacyDialog?.open) return;
 
     const tag = ev.target instanceof Element ? ev.target.tagName : '';
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -584,10 +598,11 @@ async function bootstrapData() {
   actions.setDemoTracks(getDemoCatalog());
   handleOAuthReturnQuery();
 
-  const [capRes, statRes, outRes, savedFolder] = await Promise.allSettled([
+  const [capRes, statRes, outRes, msRes, savedFolder] = await Promise.allSettled([
     apiGet('api/capabilities'),
     apiGet('api/status'),
     apiGet('api/outputs'),
+    apiGet('api/sources/media-server'),
     getSavedLocalFolder(),
     refreshAuthState(actions),
   ]);
@@ -596,6 +611,9 @@ async function bootstrapData() {
     const c = capRes.value;
     if (c.profile_backend) {
       actions.setProfile(store.getState().profile, c.profile_backend);
+    }
+    if (c.sources) {
+      actions.setSourceCaps(c.sources);
     }
     actions.setCapabilities({
       localLibrary: Boolean(c.local_library ?? c.media?.local),
@@ -607,6 +625,9 @@ async function bootstrapData() {
       streamReady: Boolean(c.outputs?.stream_ready ?? c.audio_plane?.stream_base_configured),
       allowLanPlayback: Boolean(c.allow_lan_playback ?? c.security?.allow_lan_playback),
     });
+  }
+  if (msRes.status === 'fulfilled' && msRes.value?.subsonic) {
+    actions.setMediaServer(msRes.value.subsonic);
   }
   if (statRes.status === 'fulfilled' && statRes.value) {
     actions.setStatus(statRes.value);
@@ -634,6 +655,7 @@ export const ctx = {
   store,
   actions,
   engine,
+  beatbox,
   loadDeck,
   loadDemoTrackToDeck,
   loadDemoMix,
@@ -679,20 +701,43 @@ function init() {
   const outputPopover = document.getElementById('output-popover');
   const profilePopover = document.getElementById('profile-popover');
   const crateDialog = document.getElementById('crate-dialog');
+  const guideDialog = document.getElementById('guide-dialog');
+  const tourCard = document.getElementById('tour-card');
 
   if (consolePanel) initDjConsole(consolePanel, ctx);
   if (outputPopover) initOutputPopover(outputPopover, ctx);
   if (profilePopover) initProfilePopover(profilePopover, ctx);
   if (crateDialog) initCrateDialog(crateDialog, ctx);
+  if (guideDialog) initQuickTour(guideDialog, tourCard, ctx);
 
   wakeLock = createWakeLockManager();
   mediaSession = initMediaSession(engine, store);
 
   document.getElementById('btn-panic-mute')?.addEventListener('click', panicMuteAll);
   document.getElementById('btn-open-crate')?.addEventListener('click', () => openCrate());
+  document.getElementById('btn-open-guide')?.addEventListener('click', () => openGuideDialog());
   document.getElementById('btn-output-router')?.addEventListener('click', () => {
     setTimeout(() => refreshOutputs(), 0);
   });
+
+  const syncHeaderModeTabs = () => {
+    const st = store.getState();
+    const isSmall = typeof window !== 'undefined' && window.innerWidth < 1024;
+    const eff = isSmall && st.density === 'pro' ? 'party' : st.density;
+    for (const btn of document.querySelectorAll('button[data-mode-pick]')) {
+      const act = btn.dataset.modePick === eff;
+      btn.classList.toggle('active', act);
+      btn.setAttribute('aria-selected', act ? 'true' : 'false');
+    }
+  };
+  for (const btn of document.querySelectorAll('button[data-mode-pick]')) {
+    btn.addEventListener('click', () => {
+      const pick = btn.dataset.modePick;
+      if (pick) actions.setDensity(pick);
+    });
+  }
+  syncHeaderModeTabs();
+  window.addEventListener('resize', syncHeaderModeTabs);
 
   for (const btn of document.querySelectorAll('button[data-theme-pick]')) {
     btn.addEventListener('click', () => {
@@ -748,6 +793,7 @@ function init() {
   store.subscribe(() => {
     renderToasts();
     syncThemeSwitcher();
+    syncHeaderModeTabs();
     renderAuthBadge(document.getElementById('auth-slot'), ctx);
     renderProfilePopover();
     updateOutputsInPlace();

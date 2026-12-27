@@ -1,0 +1,289 @@
+/* DJayJay SoundHub — Beatbox Studio & Interactive Quick Tour */
+
+.beatbox-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.beatbox-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.beatbox-pad-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.beatbox-pad {
+  min-height: 82px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-base);
+  color: var(--text-0);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  touch-action: manipulation;
+  transition: transform var(--dur-fast) var(--ease-ui), border-color var(--dur-fast) var(--ease-ui), background-color var(--dur-fast) var(--ease-ui);
+}
+
+.beatbox-pad:hover {
+  background: var(--surface-high);
+  border-color: var(--border-modal);
+}
+
+.beatbox-pad.selected {
+  border-color: var(--accent);
+  background: var(--deck-a-soft);
+}
+
+.beatbox-pad.hit {
+  transform: scale(0.97);
+  border-color: var(--deck-b);
+  background: var(--deck-b-soft);
+}
+
+.beatbox-pad.recording {
+  border-color: var(--status-alert);
+  background: var(--alert-soft);
+}
+
+.beatbox-pad.looping {
+  border-color: var(--status-live);
+}
+
+.beatbox-pad-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+}
+
+.beatbox-pad-name {
+  font-size: var(--fs-md);
+  font-weight: 700;
+  color: var(--text-0);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.beatbox-pad-peaks {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 22px;
+  width: 100%;
+}
+
+.beatbox-peak-bar {
+  flex: 1 1 0;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+  opacity: 0.72;
+}
+
+.beatbox-studio-card,
+.beatbox-seq-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.beatbox-sliders-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.beatbox-seq-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-x: auto;
+}
+
+.beatbox-seq-row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+}
+
+.beatbox-seq-label {
+  min-height: 44px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-lowest);
+  color: var(--text-1);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.beatbox-seq-label.active {
+  border-color: var(--accent);
+  color: var(--text-0);
+  background: var(--deck-a-soft);
+}
+
+.beatbox-seq-cells {
+  display: grid;
+  grid-template-columns: repeat(16, minmax(18px, 1fr));
+  gap: 4px;
+}
+
+.beatbox-step {
+  min-height: 44px;
+  padding: 0;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-lowest);
+  transition: background-color var(--dur-fast) var(--ease-ui), border-color var(--dur-fast) var(--ease-ui);
+}
+
+.beatbox-step.downbeat {
+  border-color: var(--border-strong);
+}
+
+.beatbox-step.on {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.beatbox-step.step-now {
+  border-color: var(--deck-b);
+  box-shadow: inset 0 0 0 2px var(--deck-b);
+}
+
+/* Quick Tour & Guide Dialog */
+.guide-dialog {
+  width: min(680px, calc(100vw - 24px));
+}
+
+.guide-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.guide-card {
+  padding: 10px 12px;
+  background: var(--surface-lowest);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.guide-video-box {
+  padding: 10px 12px;
+  background: var(--surface-low);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tour-card {
+  position: fixed;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  z-index: 90;
+  width: min(380px, calc(100vw - 24px));
+  padding: 14px;
+  background: var(--surface-highest);
+  border: 2px solid var(--accent);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tour-card.hidden {
+  display: none;
+}
+
+.tour-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tour-card-body {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-1);
+  line-height: 1.45;
+}
+
+.tour-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.tour-highlight {
+  outline: 2px solid var(--deck-b);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--deck-b-soft);
+}
+
+@media (max-width: 767px) {
+  .beatbox-pad-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .beatbox-pad {
+    min-height: 68px;
+    padding: 8px 10px;
+  }
+
+  .beatbox-sliders-row,
+  .guide-cards-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .beatbox-seq-row:not(.lane-selected) {
+    display: none;
+  }
+
+  .beatbox-seq-row.lane-selected {
+    grid-template-columns: 1fr;
+  }
+
+  .beatbox-seq-cells {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .tour-card {
+    left: 12px;
+    right: 12px;
+    width: auto;
+  }
+}
