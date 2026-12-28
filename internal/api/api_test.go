@@ -1409,3 +1409,51 @@ func TestSFTPAudioCapabilityAndStreamingRoute(t *testing.T) {
 		t.Fatalf("SFTP audio Range GET failed: status=%d body=%q", resAudio.StatusCode, string(slice))
 	}
 }
+
+func TestTriggerScanPrioritizesExternalCatalogDBOverMusicDirs(t *testing.T) {
+	extDir := t.TempDir()
+	extDBPath := filepath.Join(extDir, "external.sqlite")
+	extStore, err := catalog.Open(extDBPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := extStore.UpsertTrack(context.Background(), catalog.Track{
+		Path:           "SynAck/from_external.mp3",
+		Source:         "sftp",
+		Title:          "External Import Track",
+		Artist:         "NAS Artist",
+		DurationMs:     180000,
+		Format:         "mp3",
+		PlayableReason: "native",
+		FileSize:       1024,
+	}); err != nil {
+		_ = extStore.Close()
+		t.Fatal(err)
+	}
+	if err := extStore.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	env := newTestEnv(t, func(cfg *config.Config) {
+		cfg.ExternalCatalogDB = extDBPath
+		cfg.MediaSource = "sftp"
+	})
+
+	rep, err := env.srv.TriggerScan(context.Background())
+	if err != nil {
+		t.Fatalf("TriggerScan error = %v", err)
+	}
+	if rep.Added < 1 {
+		t.Fatalf("expected external catalog import to add >= 1 track even with non-empty MusicDirs, got %+v", rep)
+	}
+	res, err := env.store.Search(context.Background(), catalog.SearchOpts{
+		Query: "External Import Track",
+		Limit: 5,
+	})
+	if err != nil {
+		t.Fatalf("Search error = %v", err)
+	}
+	if res.Total < 1 || len(res.Tracks) < 1 || res.Tracks[0].Source != "sftp" {
+		t.Fatalf("expected imported sftp track, got total=%d tracks=%+v", res.Total, res.Tracks)
+	}
+}

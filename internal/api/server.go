@@ -177,7 +177,7 @@ func (s *Server) TriggerScan(ctx context.Context) (scanner.ScanReport, error) {
 
 	var report scanner.ScanReport
 	var err error
-	if len(s.musicDirs) == 0 && s.cfg.Mode != "cloud" && s.cfg.ExternalCatalogDB != "" {
+	if s.cfg.Mode != "cloud" && s.cfg.ExternalCatalogDB != "" {
 		importSrc := "local"
 		if s.cfg.SFTPHost != "" || s.cfg.MediaSource == "sftp" {
 			importSrc = "sftp"

@@ -359,19 +359,9 @@ func runWithContext(sigCtx context.Context, args []string) error {
 		}()
 	}
 
-	if len(activeMusicDirs) > 0 {
+	if cfg.Mode != "cloud" && cfg.ExternalCatalogDB != "" {
 		go func() {
-			scanCtx, cancel := context.WithTimeout(sigCtx, 10*time.Minute)
-			defer cancel()
-			if rep, serr := apiServer.TriggerScan(scanCtx); serr != nil {
-				logger.Warn("initial library scan skipped", "reason", security.SanitizeError(serr, 120))
-			} else {
-				logger.Info("initial library scan complete", "scanned", rep.Scanned, "added", rep.Added, "skipped", rep.Skipped)
-			}
-		}()
-	} else if cfg.Mode != "cloud" && cfg.ExternalCatalogDB != "" {
-		go func() {
-			importCtx, cancel := context.WithTimeout(sigCtx, 2*time.Minute)
+			importCtx, cancel := context.WithTimeout(sigCtx, 5*time.Minute)
 			defer cancel()
 			importSrc := "local"
 			if cfg.SFTPHost != "" || cfg.MediaSource == "sftp" {
@@ -395,6 +385,16 @@ func runWithContext(sigCtx context.Context, args []string) error {
 				"elapsed_ms", rep.ElapsedMs,
 			)
 			bus.Publish("status", apiServer.StatusSnapshot(importCtx))
+		}()
+	} else if len(activeMusicDirs) > 0 {
+		go func() {
+			scanCtx, cancel := context.WithTimeout(sigCtx, 10*time.Minute)
+			defer cancel()
+			if rep, serr := apiServer.TriggerScan(scanCtx); serr != nil {
+				logger.Warn("initial library scan skipped", "reason", security.SanitizeError(serr, 120))
+			} else {
+				logger.Info("initial library scan complete", "scanned", rep.Scanned, "added", rep.Added, "skipped", rep.Skipped)
+			}
 		}()
 	}
 
