@@ -139,6 +139,7 @@ let state = {
   sourceCaps: {
     audius_enabled: true,
     spotify_match_enabled: true,
+    subsonic_enabled: true,
     subsonic_connected: false,
     lan_discovery_enabled: false,
   },

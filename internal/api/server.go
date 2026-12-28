@@ -237,17 +237,19 @@ func (s *Server) buildHandler() http.Handler {
 	mux.Handle("GET /api/sources/audius/stream/{id}", s.auth.RequireAuth(http.HandlerFunc(s.handleAudiusStream)))
 	mux.Handle("POST /api/sources/spotify/resolve", s.auth.RequireAuth(http.HandlerFunc(s.handleSpotifyResolve)))
 	mux.Handle("GET /api/sources/preview/stream/{token}", s.auth.RequireAuth(http.HandlerFunc(s.handlePreviewStream)))
-	mux.Handle("GET /api/sources/media-server", s.auth.RequireAuth(http.HandlerFunc(s.handleMediaServerStatus)))
+	mediaReadMW := s.auth.RequireAuth
 	mediaMutMW := s.auth.RequirePlaybackMutation
 	if s.cfg.Mode == "cloud" {
+		mediaReadMW = s.auth.RequireUserMutation
 		mediaMutMW = s.auth.RequireUserMutation
 	}
+	mux.Handle("GET /api/sources/media-server", mediaReadMW(http.HandlerFunc(s.handleMediaServerStatus)))
 	mux.Handle("POST /api/sources/media-server/connect", mediaMutMW(http.HandlerFunc(s.handleMediaServerConnect)))
 	mux.Handle("POST /api/sources/media-server/disconnect", mediaMutMW(http.HandlerFunc(s.handleMediaServerDisconnect)))
-	mux.Handle("GET /api/sources/subsonic/tracks", s.auth.RequireAuth(http.HandlerFunc(s.handleSubsonicTracks)))
-	mux.Handle("GET /api/sources/subsonic/playlists", s.auth.RequireAuth(http.HandlerFunc(s.handleSubsonicPlaylists)))
-	mux.Handle("GET /api/sources/subsonic/playlists/{id}", s.auth.RequireAuth(http.HandlerFunc(s.handleSubsonicPlaylistTracks)))
-	mux.Handle("GET /api/sources/subsonic/stream/{id}", s.auth.RequireAuth(http.HandlerFunc(s.handleSubsonicStream)))
+	mux.Handle("GET /api/sources/subsonic/tracks", mediaReadMW(http.HandlerFunc(s.handleSubsonicTracks)))
+	mux.Handle("GET /api/sources/subsonic/playlists", mediaReadMW(http.HandlerFunc(s.handleSubsonicPlaylists)))
+	mux.Handle("GET /api/sources/subsonic/playlists/{id}", mediaReadMW(http.HandlerFunc(s.handleSubsonicPlaylistTracks)))
+	mux.Handle("GET /api/sources/subsonic/stream/{id}", mediaReadMW(http.HandlerFunc(s.handleSubsonicStream)))
 	mux.Handle("GET /api/sources/discover", s.auth.RequireAuth(http.HandlerFunc(s.handleDiscoverServers)))
 	mux.Handle("GET /api/sources/dlna/browse", s.auth.RequireAuth(http.HandlerFunc(s.handleDLNABrowse)))
 	mux.Handle("GET /api/sources/dlna/stream/{token}", s.auth.RequireAuth(http.HandlerFunc(s.handleDLNAStream)))

@@ -75,6 +75,7 @@ type DiscoveredServer struct {
 type Capabilities struct {
 	AudiusEnabled       bool `json:"audius_enabled"`
 	SpotifyMatchEnabled bool `json:"spotify_match_enabled"`
+	SubsonicEnabled     bool `json:"subsonic_enabled"`
 	SubsonicConnected   bool `json:"subsonic_connected"`
 	LANDiscoveryEnabled bool `json:"lan_discovery_enabled"`
 }

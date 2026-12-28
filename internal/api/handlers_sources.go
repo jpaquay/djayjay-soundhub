@@ -17,6 +17,7 @@ func (s *Server) handleSourcesCapabilities(w http.ResponseWriter, r *http.Reques
 		"ok":                    true,
 		"audius_enabled":        caps.AudiusEnabled,
 		"spotify_match_enabled": caps.SpotifyMatchEnabled,
+		"subsonic_enabled":      caps.SubsonicEnabled,
 		"subsonic_connected":    caps.SubsonicConnected,
 		"lan_discovery_enabled": caps.LANDiscoveryEnabled,
 		"subsonic":              s.sources.Subsonic.Status(),
@@ -116,7 +117,18 @@ func (s *Server) handlePreviewStream(w http.ResponseWriter, r *http.Request) {
 	proxyMediaStream(w, r, resp)
 }
 
+func (s *Server) requirePersonalMediaServerEnabled(w http.ResponseWriter) bool {
+	if s.cfg.Mode == "cloud" || s.sources == nil || s.sources.Subsonic == nil || !s.sources.Subsonic.Enabled() {
+		security.WriteJSONError(w, http.StatusForbidden, "personal media server disabled in cloud mode")
+		return false
+	}
+	return true
+}
+
 func (s *Server) handleMediaServerStatus(w http.ResponseWriter, r *http.Request) {
+	if !s.requirePersonalMediaServerEnabled(w) {
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":       true,
 		"subsonic": s.sources.Subsonic.Status(),
@@ -124,6 +136,9 @@ func (s *Server) handleMediaServerStatus(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleMediaServerConnect(w http.ResponseWriter, r *http.Request) {
+	if !s.requirePersonalMediaServerEnabled(w) {
+		return
+	}
 	var body struct {
 		URL      string `json:"url"`
 		Username string `json:"username"`
@@ -144,6 +159,9 @@ func (s *Server) handleMediaServerConnect(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleMediaServerDisconnect(w http.ResponseWriter, r *http.Request) {
+	if !s.requirePersonalMediaServerEnabled(w) {
+		return
+	}
 	st := s.sources.Subsonic.Disconnect()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":       true,
@@ -152,6 +170,9 @@ func (s *Server) handleMediaServerDisconnect(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handleSubsonicTracks(w http.ResponseWriter, r *http.Request) {
+	if !s.requirePersonalMediaServerEnabled(w) {
+		return
+	}
 	q := r.URL.Query()
 	query := strings.TrimSpace(q.Get("q"))
 	limit := parseIntQuery(q.Get("limit"), 30)
@@ -167,6 +188,9 @@ func (s *Server) handleSubsonicTracks(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSubsonicPlaylists(w http.ResponseWriter, r *http.Request) {
+	if !s.requirePersonalMediaServerEnabled(w) {
+		return
+	}
 	playlists, err := s.sources.Subsonic.Playlists(r.Context())
 	if err != nil {
 		writeSourceError(w, err)
@@ -179,6 +203,9 @@ func (s *Server) handleSubsonicPlaylists(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleSubsonicPlaylistTracks(w http.ResponseWriter, r *http.Request) {
+	if !s.requirePersonalMediaServerEnabled(w) {
+		return
+	}
 	id := strings.TrimSpace(r.PathValue("id"))
 	tracks, err := s.sources.Subsonic.PlaylistTracks(r.Context(), id)
 	if err != nil {
@@ -192,6 +219,9 @@ func (s *Server) handleSubsonicPlaylistTracks(w http.ResponseWriter, r *http.Req
 }
 
 func (s *Server) handleSubsonicStream(w http.ResponseWriter, r *http.Request) {
+	if !s.requirePersonalMediaServerEnabled(w) {
+		return
+	}
 	id := strings.TrimSpace(r.PathValue("id"))
 	resp, err := s.sources.Subsonic.OpenStream(r.Context(), id, r.Header.Get("Range"))
 	if err != nil {

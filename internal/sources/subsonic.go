@@ -41,6 +41,7 @@ type subsonicConfig struct {
 
 // SubsonicManager manages a runtime-configurable OpenSubsonic/Navidrome client with SSRF guards.
 type SubsonicManager struct {
+	enabled           bool
 	allowLAN          bool
 	allowTestLoopback bool
 	httpClient        *http.Client
@@ -52,6 +53,7 @@ type SubsonicManager struct {
 // NewSubsonicManager builds a SubsonicManager; when allowLAN is false (cloud mode), private LAN targets are blocked.
 func NewSubsonicManager(allowLAN bool, initialURL, initialUser, initialPass string) *SubsonicManager {
 	m := &SubsonicManager{
+		enabled:    true,
 		allowLAN:   allowLAN,
 		httpClient: newSSRFProtectedClient(allowLAN, false, 10*time.Second),
 	}
@@ -66,6 +68,23 @@ func NewSubsonicManager(allowLAN bool, initialURL, initialUser, initialPass stri
 		}
 	}
 	return m
+}
+
+// SetEnabled enables or disables the OpenSubsonic integration (fail-closed in multi-tenant cloud mode).
+func (m *SubsonicManager) SetEnabled(enabled bool) {
+	m.mu.Lock()
+	m.enabled = enabled
+	if !enabled {
+		m.cfg = nil
+	}
+	m.mu.Unlock()
+}
+
+// Enabled reports whether the OpenSubsonic integration is enabled.
+func (m *SubsonicManager) Enabled() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.enabled
 }
 
 func (m *SubsonicManager) validateServerURL(raw string) (string, error) {
@@ -96,7 +115,7 @@ func (m *SubsonicManager) validateServerURL(raw string) (string, error) {
 func (m *SubsonicManager) Status() SubsonicStatus {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	if m.cfg == nil {
+	if !m.enabled || m.cfg == nil {
 		return SubsonicStatus{Connected: false}
 	}
 	host := m.cfg.BaseURL
@@ -116,7 +135,7 @@ func (m *SubsonicManager) Status() SubsonicStatus {
 func (m *SubsonicManager) Connected() bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return m.cfg != nil
+	return m.enabled && m.cfg != nil
 }
 
 func (m *SubsonicManager) buildAuthParams(cfg *subsonicConfig) url.Values {
@@ -221,6 +240,9 @@ func (m *SubsonicManager) callJSON(ctx context.Context, cfg *subsonicConfig, end
 
 // Connect verifies credentials with ping.view and saves the active OpenSubsonic connection.
 func (m *SubsonicManager) Connect(ctx context.Context, rawURL, username, password string) (SubsonicStatus, error) {
+	if !m.Enabled() {
+		return SubsonicStatus{}, ErrDisabled
+	}
 	cleanURL, err := m.validateServerURL(rawURL)
 	if err != nil {
 		return SubsonicStatus{}, err
@@ -264,6 +286,9 @@ func (m *SubsonicManager) Disconnect() SubsonicStatus {
 func (m *SubsonicManager) snapshotCfg() (*subsonicConfig, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	if !m.enabled {
+		return nil, ErrDisabled
+	}
 	if m.cfg == nil {
 		return nil, ErrNotConnected
 	}

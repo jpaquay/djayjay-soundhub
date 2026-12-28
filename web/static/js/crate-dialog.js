@@ -171,7 +171,7 @@ async function runTabLoad() {
         })
         .catch(() => {});
     }
-    if (crateState.tab === 'media_server') {
+    if (crateState.tab === 'media_server' && appCtx?.store?.getState()?.sourceCaps?.subsonic_enabled !== false) {
       apiGet('api/sources/media-server', { signal: ctrl.signal })
         .then((res) => {
           if (res?.subsonic) {
@@ -402,6 +402,16 @@ function renderAuxPanel() {
   if (crateState.tab === 'media_server') {
     const ms = st?.mediaServer || {};
     const lanEnabled = Boolean(st?.sourceCaps?.lan_discovery_enabled);
+    const subsonicEnabled = st?.sourceCaps?.subsonic_enabled !== false;
+
+    if (!subsonicEnabled) {
+      mount(dom.auxPanel, [
+        h('div', { class: 'crate-aux-row' }, [
+          h('span', { class: 'badge' }, 'Personal OpenSubsonic / LAN media servers disabled in cloud mode'),
+        ]),
+      ]);
+      return;
+    }
 
     const statusBadge = ms.connected
       ? h('span', { class: 'badge badge-live' }, `Connected: ${ms.host || ms.url} (${ms.type || 'subsonic'})`)

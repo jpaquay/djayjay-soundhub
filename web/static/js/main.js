@@ -598,11 +598,10 @@ async function bootstrapData() {
   actions.setDemoTracks(getDemoCatalog());
   handleOAuthReturnQuery();
 
-  const [capRes, statRes, outRes, msRes, savedFolder] = await Promise.allSettled([
+  const [capRes, statRes, outRes, savedFolder] = await Promise.allSettled([
     apiGet('api/capabilities'),
     apiGet('api/status'),
     apiGet('api/outputs'),
-    apiGet('api/sources/media-server'),
     getSavedLocalFolder(),
     refreshAuthState(actions),
   ]);
@@ -625,9 +624,13 @@ async function bootstrapData() {
       streamReady: Boolean(c.outputs?.stream_ready ?? c.audio_plane?.stream_base_configured),
       allowLanPlayback: Boolean(c.allow_lan_playback ?? c.security?.allow_lan_playback),
     });
-  }
-  if (msRes.status === 'fulfilled' && msRes.value?.subsonic) {
-    actions.setMediaServer(msRes.value.subsonic);
+    if (c.mode !== 'cloud' && c.sources?.subsonic_enabled !== false) {
+      apiGet('api/sources/media-server')
+        .then((msRes) => {
+          if (msRes?.subsonic) actions.setMediaServer(msRes.subsonic);
+        })
+        .catch(() => {});
+    }
   }
   if (statRes.status === 'fulfilled' && statRes.value) {
     actions.setStatus(statRes.value);

@@ -23,6 +23,7 @@ func NewService(cfg *config.Config, store *catalog.Store) *Service {
 	allowLAN := cfg.Mode != "cloud"
 	aud := NewAudiusClient(!cfg.DisableAudius)
 	sub := NewSubsonicManager(allowLAN, cfg.SubsonicURL, cfg.SubsonicUser, cfg.SubsonicPass)
+	sub.SetEnabled(allowLAN)
 	sp := NewSpotifyMatcher(store, sub, aud)
 	disc := NewLANDiscovery(allowLAN && cfg.EnableLANDiscovery, cfg.MusicDirs, sub)
 	return &Service{
@@ -41,6 +42,7 @@ func (s *Service) Capabilities() Capabilities {
 	return Capabilities{
 		AudiusEnabled:       s.Audius != nil && s.Audius.Enabled(),
 		SpotifyMatchEnabled: s.Spotify != nil,
+		SubsonicEnabled:     s.Subsonic != nil && s.Subsonic.Enabled(),
 		SubsonicConnected:   s.Subsonic != nil && s.Subsonic.Connected(),
 		LANDiscoveryEnabled: s.Discovery != nil && s.Discovery.Enabled(),
 	}
