@@ -1,7 +1,7 @@
 import { apiBase, apiGet, apiPost, apiPut, resolveApiUrl, subscribeEvents } from './api.js';
 import { h, clear, mount } from './dom.js';
 import { icon } from './icons.js';
-import { store, actions } from './state.js';
+import { store, actions, isLibrarySource } from './state.js';
 import { AudioEngine } from './audio-engine.js';
 import { getDemoCatalog } from './demo-synth.js';
 import {
@@ -197,7 +197,10 @@ async function loadDeck(deckId, track) {
   if (typeof enriched.stream_url === 'string' && enriched.stream_url.startsWith('./')) {
     enriched.stream_url = resolveApiUrl(enriched.stream_url.slice(2));
   }
-  if (source === 'library' && track.id != null) {
+  if (isLibrarySource(source) && track.id != null) {
+    source = 'library';
+    enriched.catalog_source = track.catalog_source || track.source || 'local';
+    enriched.source = 'library';
     const cached = actions.getCachedAnalysis(track.id);
     if (cached) {
       enriched = { ...enriched, ...cached };
@@ -617,6 +620,7 @@ async function bootstrapData() {
     actions.setCapabilities({
       localLibrary: Boolean(c.local_library ?? c.media?.local),
       gcsLibrary: Boolean(c.gcs_library ?? c.media?.gcs),
+      sftpLibrary: Boolean(c.sftp_library ?? c.media?.sftp),
       transcodeAvailable: Boolean(c.transcode_available ?? c.media?.transcode),
       sonosAvailable: Boolean(c.outputs?.sonos_available),
       castAvailable: Boolean(c.outputs?.cast_available),

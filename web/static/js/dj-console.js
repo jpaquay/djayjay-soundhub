@@ -1461,8 +1461,8 @@ function buildProView(shellEl) {
       h('button', {
         type: 'button',
         class: 'btn btn-secondary btn-sm',
-        onClick: () => appCtx.openCrate({ initialSource: 'stream' }),
-      }, [icon('radio', 14), 'Streaming Crate']),
+        onClick: () => appCtx.openCrate(),
+      }, [icon('radio', 14), 'Open Crate']),
       h('button', {
         type: 'button',
         class: 'btn btn-secondary btn-sm',

@@ -122,6 +122,11 @@ CREATE TABLE IF NOT EXISTS crate_tracks (
 	PRIMARY KEY (crate_id, track_id)
 );
 CREATE INDEX IF NOT EXISTS idx_crate_tracks_pos ON crate_tracks(crate_id, position);
+
+CREATE TABLE IF NOT EXISTS catalog_meta (
+	key TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+);
 `
 
 // Store manages the SQLite WAL + FTS5 music catalog, DJ analysis, waveform peaks, and crates.
@@ -1184,6 +1189,32 @@ func (s *Store) DeleteCrate(ctx context.Context, id int64, owner string) error {
 	n, _ := res.RowsAffected()
 	if n == 0 {
 		return ErrNotFound
+	}
+	return nil
+}
+
+// GetMeta retrieves a persisted key-value metadata string from catalog_meta.
+func (s *Store) GetMeta(ctx context.Context, key string) (string, error) {
+	var val string
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM catalog_meta WHERE key = ?`, key).Scan(&val)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("catalog: get meta %q: %w", key, err)
+	}
+	return val, nil
+}
+
+// SetMeta upserts a metadata key-value entry in catalog_meta.
+func (s *Store) SetMeta(ctx context.Context, key, value string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if _, err := s.db.ExecContext(ctx, `
+		INSERT INTO catalog_meta (key, value) VALUES (?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value
+	`, key, value); err != nil {
+		return fmt.Errorf("catalog: set meta %q: %w", key, err)
 	}
 	return nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os/exec"
 	"path"
 	"strings"
 	"time"
@@ -35,6 +36,7 @@ type MediaObject struct {
 type ProviderCaps struct {
 	Local     bool `json:"local"`
 	GCS       bool `json:"gcs"`
+	SFTP      bool `json:"sftp"`
 	Transcode bool `json:"transcode"`
 }
 
@@ -134,4 +136,23 @@ func trackNeedsTranscode(track catalog.Track, rawFmt string, transcode bool) boo
 		return rawFmt != "mp3"
 	}
 	return transcode && rawFmt != "mp3"
+}
+
+func resolveFFmpegBins(disableFFmpeg bool, customBin string) (ffmpegBin, niceBin string) {
+	if disableFFmpeg {
+		return "", ""
+	}
+	if strings.TrimSpace(customBin) != "" {
+		if resolved, err := exec.LookPath(strings.TrimSpace(customBin)); err == nil {
+			ffmpegBin = resolved
+		}
+	} else if resolved, err := exec.LookPath("ffmpeg"); err == nil {
+		ffmpegBin = resolved
+	}
+	if ffmpegBin != "" {
+		if nicePath, err := exec.LookPath("nice"); err == nil {
+			niceBin = nicePath
+		}
+	}
+	return ffmpegBin, niceBin
 }

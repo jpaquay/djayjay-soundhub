@@ -1,6 +1,11 @@
 const VALID_THEMES = new Set(['glass', 'oled', 'daylight']);
 const VALID_DENSITIES = new Set(['party', 'pro', 'beatbox']);
 const VALID_ROUTING_MODES = new Set(['auto', 'direct', 'live_relay']);
+const LIBRARY_SOURCES = new Set(['library', 'local', 'sftp', 'gcs']);
+
+export function isLibrarySource(src) {
+  return LIBRARY_SOURCES.has(String(src || '').toLowerCase());
+}
 
 function readInitialDensity() {
   if (typeof window !== 'undefined' && window.innerWidth < 1024) {
@@ -98,6 +103,7 @@ let state = {
   capabilities: {
     localLibrary: false,
     gcsLibrary: false,
+    sftpLibrary: false,
     transcodeAvailable: false,
     sonosAvailable: false,
     castAvailable: false,

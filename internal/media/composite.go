@@ -7,10 +7,11 @@ import (
 	"github.com/jpaquay/djayjay-soundhub/internal/catalog"
 )
 
-// CompositeProvider routes track resolution by track.Source ("gcs" vs "local").
+// CompositeProvider routes track resolution by track.Source ("gcs", "sftp", or "local").
 type CompositeProvider struct {
 	local *LocalProvider
 	gcs   *GCSProvider
+	sftp  *SFTPProvider
 }
 
 // NewCompositeProvider constructs a CompositeProvider from optional local and GCS providers.
@@ -19,6 +20,14 @@ func NewCompositeProvider(local *LocalProvider, gcs *GCSProvider) *CompositeProv
 		local: local,
 		gcs:   gcs,
 	}
+}
+
+// SetSFTP attaches an optional SFTPProvider for "sftp" catalog tracks.
+func (c *CompositeProvider) SetSFTP(sftp *SFTPProvider) {
+	if c == nil {
+		return
+	}
+	c.sftp = sftp
 }
 
 func (c *CompositeProvider) Name() string {
@@ -37,6 +46,11 @@ func (c *CompositeProvider) Capabilities() ProviderCaps {
 		caps.GCS = gc.GCS
 		caps.Transcode = caps.Transcode || gc.Transcode
 	}
+	if c.sftp != nil {
+		sc := c.sftp.Capabilities()
+		caps.SFTP = sc.SFTP
+		caps.Transcode = caps.Transcode || sc.Transcode
+	}
 	return caps
 }
 
@@ -50,6 +64,11 @@ func (c *CompositeProvider) Resolve(ctx context.Context, track catalog.Track, tr
 			return nil, ErrNotFound
 		}
 		return c.gcs.Resolve(ctx, track, transcode)
+	case "sftp":
+		if c.sftp == nil {
+			return nil, ErrNotFound
+		}
+		return c.sftp.Resolve(ctx, track, transcode)
 	case "local", "":
 		if c.local == nil {
 			return nil, ErrNotFound

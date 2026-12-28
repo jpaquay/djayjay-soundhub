@@ -68,6 +68,7 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 		"allow_lan_playback":  s.cfg.AllowLANPlayback && s.cfg.Mode != "cloud",
 		"local_library":       caps.Local,
 		"gcs_library":         caps.GCS,
+		"sftp_library":        caps.SFTP,
 		"transcode_available": caps.Transcode,
 		"media":               caps,
 		"audio_plane": map[string]any{

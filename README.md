@@ -32,6 +32,7 @@ New to DJing? Start directly in **Party Mode** (default on phones) and click the
 
 - **Single Static Go Binary (`CGO_ENABLED=0`):** Built on Go 1.26+ with embedded `web/static` assets (boot-computed SHA-256 cache-busting manifest and pre-compressed gzip slices) and pure-Go `modernc.org/sqlite` WAL + FTS5 (`unicode61 remove_diacritics 2`) for sub-5 ms catalog search.
 - **Instant Zero-Setup Playability & Unified Crate:** Open **Crate** (`Cmd+K`) to mix immediately from:
+  - **Server Library (Local / NAS SFTP / GCS):** Auto-selected in local mode when tracks exist, supporting pure-Go SSH/SFTP NAS streaming (`DJAYJAY_SFTP_*`) with strict `known_hosts` verification and read-only external SQLite catalog sync (`DJAYJAY_EXTERNAL_CATALOG_DB`).
   - **Stream (Zero-Login Audius):** Instant full-length trending electronic/DJ tracks and playlists proxied through same-origin Go endpoints.
   - **Spotify Link Auto-Matcher:** Paste any Spotify track, album, or playlist URL/URI to extract metadata and auto-match playable audio across Local Library -> OpenSubsonic -> Audius -> 30s fallback preview.
   - **Personal Media Server & LAN Plug-and-Play:** Connect OpenSubsonic / Navidrome servers, or in `--mode=local` automatically discover Wi-Fi SSDP UPnP/DLNA MediaServers, mDNS `_subsonic._tcp.local.` servers, local Navidrome (`127.0.0.1:4533`), and local `~/Music`.

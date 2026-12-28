@@ -193,6 +193,31 @@ func runWithContext(sigCtx context.Context, args []string) error {
 	}
 
 	provider := media.NewCompositeProvider(localProv, gcsProv)
+	if cfg.Mode != "cloud" && cfg.SFTPHost != "" {
+		sftpProv, serr := media.NewSFTPProvider(media.SFTPConfig{
+			Host:           cfg.SFTPHost,
+			Port:           cfg.SFTPPort,
+			User:           cfg.SFTPUser,
+			Root:           cfg.SFTPRoot,
+			KeyFile:        cfg.SFTPKeyFile,
+			KnownHostsFile: cfg.SFTPKnownHosts,
+			Cache:          cache,
+			FFmpegBin:      ffmpegBin,
+			DisableFFmpeg:  cfg.DisableFFmpeg,
+		})
+		if serr != nil {
+			logger.Warn("SFTP provider init failed", "err", security.SanitizeError(serr, 120))
+		} else {
+			defer func() { _ = sftpProv.Close() }()
+			provider.SetSFTP(sftpProv)
+			logger.Info("SFTP media provider configured",
+				"host", cfg.SFTPHost,
+				"port", cfg.SFTPPort,
+				"root", cfg.SFTPRoot,
+				"ready", sftpProv.Capabilities().SFTP,
+			)
+		}
+	}
 
 	tokCfg := stream.DefaultTokenConfig()
 	if ttlStr := strings.TrimSpace(os.Getenv("DJAYJAY_STREAM_TOKEN_TTL")); ttlStr != "" {
@@ -343,6 +368,33 @@ func runWithContext(sigCtx context.Context, args []string) error {
 			} else {
 				logger.Info("initial library scan complete", "scanned", rep.Scanned, "added", rep.Added, "skipped", rep.Skipped)
 			}
+		}()
+	} else if cfg.Mode != "cloud" && cfg.ExternalCatalogDB != "" {
+		go func() {
+			importCtx, cancel := context.WithTimeout(sigCtx, 2*time.Minute)
+			defer cancel()
+			importSrc := "local"
+			if cfg.SFTPHost != "" || cfg.MediaSource == "sftp" {
+				importSrc = "sftp"
+			}
+			rep, ierr := store.ImportExternalCatalog(importCtx, catalog.ExternalImportOpts{
+				DBPath:          cfg.ExternalCatalogDB,
+				Source:          importSrc,
+				OnlyBestQuality: true,
+			})
+			if ierr != nil {
+				logger.Warn("external catalog import skipped", "reason", security.SanitizeError(ierr, 120))
+				return
+			}
+			logger.Info("external catalog sync complete",
+				"source", importSrc,
+				"imported", rep.Imported,
+				"skipped", rep.Skipped,
+				"pruned", rep.Pruned,
+				"unchanged", rep.Unchanged,
+				"elapsed_ms", rep.ElapsedMs,
+			)
+			bus.Publish("status", apiServer.StatusSnapshot(importCtx))
 		}()
 	}
 

@@ -1,6 +1,7 @@
 import { apiGet, apiPost, resolveApiUrl } from './api.js';
 import { clear, h, mount } from './dom.js';
 import { icon } from './icons.js';
+import { isLibrarySource } from './state.js';
 import {
   deleteCloudCrate,
   exportProfileJson,
@@ -270,7 +271,7 @@ export function renderProfilePopover(force = false) {
                   if (demoMatch) {
                     popoverAppCtx.loadDeck('A', demoMatch);
                     popoverAppCtx.toast(`Loaded "${first.title}" from ${c.name}`, 'live');
-                  } else if (first.source === 'library' && first.id) {
+                  } else if (isLibrarySource(first.source) && first.id) {
                     popoverAppCtx.loadDeck('A', { ...first, id: Number(first.id) || first.id, source: 'library' });
                   } else {
                     popoverAppCtx.openCrate(first.title || '');

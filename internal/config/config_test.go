@@ -342,3 +342,50 @@ func TestValidateFFmpegCheck(t *testing.T) {
 		t.Fatalf("Validate() with fake ffmpeg failed: %v", err)
 	}
 }
+
+func TestSFTPAndExternalCatalogConfigAndCloudIsolation(t *testing.T) {
+	t.Setenv("DJAYJAY_MODE", "local")
+	t.Setenv("DJAYJAY_AUTH_MODE", "none")
+	t.Setenv("DJAYJAY_LISTEN_ADDR", "127.0.0.1:8888")
+	t.Setenv("DJAYJAY_DISABLE_FFMPEG", "true")
+	t.Setenv("DJAYJAY_MEDIA_SOURCE", "sftp")
+	t.Setenv("DJAYJAY_SFTP_HOST", "192.168.10.50")
+	t.Setenv("DJAYJAY_SFTP_PORT", "2222")
+	t.Setenv("DJAYJAY_SFTP_USER", "media")
+	t.Setenv("DJAYJAY_SFTP_ROOT", "/volume1/music/")
+	t.Setenv("DJAYJAY_SFTP_KEY_FILE", "/etc/ssh-key/id_ed25519")
+	t.Setenv("DJAYJAY_SFTP_KNOWN_HOSTS", "/etc/ssh-key/known_hosts")
+	t.Setenv("DJAYJAY_EXTERNAL_CATALOG_DB", "/external-catalog/catalog.sqlite")
+
+	cfg, err := Load(nil)
+	if err != nil {
+		t.Fatalf("Load local SFTP config: %v", err)
+	}
+	if cfg.MediaSource != "sftp" || cfg.SFTPHost != "192.168.10.50" || cfg.SFTPPort != 2222 || cfg.SFTPUser != "media" {
+		t.Fatalf("unexpected SFTP config: %+v", cfg)
+	}
+	if cfg.SFTPRoot != "/volume1/music" {
+		t.Fatalf("SFTPRoot = %q, want /volume1/music", cfg.SFTPRoot)
+	}
+	if cfg.ExternalCatalogDB != "/external-catalog/catalog.sqlite" {
+		t.Fatalf("ExternalCatalogDB = %q", cfg.ExternalCatalogDB)
+	}
+
+	// Cloud mode must reject DJAYJAY_MEDIA_SOURCE=sftp.
+	t.Setenv("DJAYJAY_MODE", "cloud")
+	t.Setenv("DJAYJAY_ALLOW_PUBLIC_DEMO", "true")
+	if _, err := Load(nil); err == nil {
+		t.Fatal("expected error when MediaSource=sftp in cloud mode")
+	}
+
+	// Cloud mode with MediaSource=gcs strips personal SFTP/external catalog/Subsonic settings.
+	t.Setenv("DJAYJAY_MEDIA_SOURCE", "gcs")
+	t.Setenv("DJAYJAY_SUBSONIC_URL", "http://192.168.10.20:4533")
+	cloudCfg, err := Load(nil)
+	if err != nil {
+		t.Fatalf("Load cloud gcs config: %v", err)
+	}
+	if cloudCfg.SFTPHost != "" || cloudCfg.SFTPKeyFile != "" || cloudCfg.ExternalCatalogDB != "" || cloudCfg.SubsonicURL != "" {
+		t.Fatalf("cloud mode failed to strip private SFTP/external catalog/Subsonic config: %+v", cloudCfg)
+	}
+}

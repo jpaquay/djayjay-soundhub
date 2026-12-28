@@ -48,10 +48,18 @@ type Config struct {
 	StreamListenAddr    string
 	StreamPublicBaseURL string
 	BasePath            string
+	MediaSource         string
 	MusicDirs           []string
 	DataDir             string
+	ExternalCatalogDB   string
 	GCSBucket           string
 	GCSPrefix           string
+	SFTPHost            string
+	SFTPPort            int
+	SFTPUser            string
+	SFTPRoot            string
+	SFTPKeyFile         string
+	SFTPKnownHosts      string
 	CacheMaxBytes       int64
 	AuthMode            string
 	AuthToken           string
@@ -121,6 +129,8 @@ func defaultConfig() *Config {
 		StreamPublicBaseURL: DefaultStreamPublicBase,
 		BasePath:            DefaultBasePath,
 		DataDir:             DefaultDataDir,
+		SFTPPort:            22,
+		SFTPRoot:            "/music",
 		CacheMaxBytes:       DefaultCacheMaxBytes,
 		AuthMode:            DefaultAuthMode,
 		PublicBaseURL:       DefaultPublicBaseURL,
@@ -179,11 +189,37 @@ func applyEnv(cfg *Config) {
 	if v := env("DJAYJAY_DATA_DIR"); v != "" {
 		cfg.DataDir = v
 	}
+	if v := env("DJAYJAY_EXTERNAL_CATALOG_DB"); v != "" {
+		cfg.ExternalCatalogDB = v
+	}
+	if v := env("DJAYJAY_MEDIA_SOURCE"); v != "" {
+		cfg.MediaSource = strings.ToLower(v)
+	}
 	if v := env("DJAYJAY_GCS_BUCKET"); v != "" {
 		cfg.GCSBucket = v
 	}
 	if v := env("DJAYJAY_GCS_PREFIX"); v != "" {
 		cfg.GCSPrefix = v
+	}
+	if v := env("DJAYJAY_SFTP_HOST"); v != "" {
+		cfg.SFTPHost = v
+	}
+	if v := env("DJAYJAY_SFTP_PORT"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			cfg.SFTPPort = n
+		}
+	}
+	if v := env("DJAYJAY_SFTP_USER"); v != "" {
+		cfg.SFTPUser = v
+	}
+	if v := env("DJAYJAY_SFTP_ROOT"); v != "" {
+		cfg.SFTPRoot = v
+	}
+	if v := env("DJAYJAY_SFTP_KEY_FILE"); v != "" {
+		cfg.SFTPKeyFile = v
+	}
+	if v := env("DJAYJAY_SFTP_KNOWN_HOSTS"); v != "" {
+		cfg.SFTPKnownHosts = v
 	}
 
 	if v := env("DJAYJAY_CACHE_MAX_BYTES"); v != "" {
@@ -355,10 +391,18 @@ func applyFlags(cfg *Config, args []string) error {
 	fs.StringVar(&cfg.StreamListenAddr, "stream-listen", cfg.StreamListenAddr, "stream HTTP listen address")
 	fs.StringVar(&cfg.StreamPublicBaseURL, "stream-public-base-url", cfg.StreamPublicBaseURL, "stream public base URL")
 	fs.StringVar(&cfg.BasePath, "base-path", cfg.BasePath, "URL base path")
+	fs.StringVar(&cfg.MediaSource, "media-source", cfg.MediaSource, "media source (local|gcs|sftp)")
 	fs.StringVar(&musicDirs, "music-dirs", musicDirs, "comma-separated music directories")
 	fs.StringVar(&cfg.DataDir, "data-dir", cfg.DataDir, "data directory")
+	fs.StringVar(&cfg.ExternalCatalogDB, "external-catalog-db", cfg.ExternalCatalogDB, "read-only external SQLite catalog path")
 	fs.StringVar(&cfg.GCSBucket, "gcs-bucket", cfg.GCSBucket, "GCS bucket name")
 	fs.StringVar(&cfg.GCSPrefix, "gcs-prefix", cfg.GCSPrefix, "GCS object prefix")
+	fs.StringVar(&cfg.SFTPHost, "sftp-host", cfg.SFTPHost, "SFTP/SSH media host")
+	fs.IntVar(&cfg.SFTPPort, "sftp-port", cfg.SFTPPort, "SFTP/SSH media port")
+	fs.StringVar(&cfg.SFTPUser, "sftp-user", cfg.SFTPUser, "SFTP/SSH media username")
+	fs.StringVar(&cfg.SFTPRoot, "sftp-root", cfg.SFTPRoot, "SFTP/SSH remote POSIX music root")
+	fs.StringVar(&cfg.SFTPKeyFile, "sftp-key-file", cfg.SFTPKeyFile, "SSH private key path for SFTP media source")
+	fs.StringVar(&cfg.SFTPKnownHosts, "sftp-known-hosts", cfg.SFTPKnownHosts, "SSH known_hosts path for strict host key verification")
 	fs.Int64Var(&cfg.CacheMaxBytes, "cache-max-bytes", cfg.CacheMaxBytes, "max cache size in bytes")
 	fs.StringVar(&cfg.AuthMode, "auth-mode", cfg.AuthMode, "auth mode (none|token|google-oauth|iap|iap-oauth|tailscale)")
 	fs.StringVar(&cfg.AuthToken, "auth-token", cfg.AuthToken, "bearer auth token")
@@ -455,6 +499,24 @@ func (c *Config) Normalize() {
 	if c.DataDir == "" {
 		c.DataDir = DefaultDataDir
 	}
+	c.MediaSource = strings.ToLower(strings.TrimSpace(c.MediaSource))
+	c.ExternalCatalogDB = strings.TrimSpace(c.ExternalCatalogDB)
+	c.SFTPHost = strings.TrimSpace(c.SFTPHost)
+	if c.SFTPPort <= 0 {
+		c.SFTPPort = 22
+	}
+	c.SFTPUser = strings.TrimSpace(c.SFTPUser)
+	c.SFTPRoot = strings.TrimSpace(c.SFTPRoot)
+	if c.SFTPRoot == "" {
+		c.SFTPRoot = "/music"
+	} else if c.SFTPRoot != "/" {
+		c.SFTPRoot = strings.TrimRight(c.SFTPRoot, "/")
+		if c.SFTPRoot == "" {
+			c.SFTPRoot = "/"
+		}
+	}
+	c.SFTPKeyFile = strings.TrimSpace(c.SFTPKeyFile)
+	c.SFTPKnownHosts = strings.TrimSpace(c.SFTPKnownHosts)
 	if c.DisableFFmpeg {
 		c.EnableTranscode = false
 	}
@@ -462,6 +524,14 @@ func (c *Config) Normalize() {
 	c.SubsonicUser = strings.TrimSpace(c.SubsonicUser)
 	if c.Mode == "cloud" {
 		c.EnableLANDiscovery = false
+		c.SFTPHost = ""
+		c.SFTPUser = ""
+		c.SFTPKeyFile = ""
+		c.SFTPKnownHosts = ""
+		c.ExternalCatalogDB = ""
+		c.SubsonicURL = ""
+		c.SubsonicUser = ""
+		c.SubsonicPass = ""
 	}
 }
 
@@ -530,6 +600,23 @@ func (c *Config) Validate() error {
 
 	if c.AllowLANPlayback && c.Mode == "cloud" {
 		return errors.New("allow_lan_playback cannot be enabled in cloud mode")
+	}
+
+	switch c.MediaSource {
+	case "", "local", "gcs", "sftp":
+	default:
+		return fmt.Errorf("invalid media_source %q: must be local, gcs, or sftp", c.MediaSource)
+	}
+	if c.Mode == "cloud" && c.MediaSource == "sftp" {
+		return errors.New("sftp media source cannot be enabled in cloud mode")
+	}
+	if c.SFTPHost != "" {
+		if c.SFTPPort < 1 || c.SFTPPort > 65535 {
+			return fmt.Errorf("invalid sftp_port %d: must be 1..65535", c.SFTPPort)
+		}
+		if !strings.HasPrefix(c.SFTPRoot, "/") {
+			return fmt.Errorf("invalid sftp_root %q: must be an absolute POSIX path", c.SFTPRoot)
+		}
 	}
 
 	if _, err := ParseCIDRs(c.TrustedProxyCIDRs); err != nil {

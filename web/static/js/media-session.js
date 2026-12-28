@@ -2,6 +2,8 @@
  * Media Session API bridge reflecting live master deck metadata and lock-screen transport.
  */
 
+import { isLibrarySource } from './state.js';
+
 export function initMediaSession(engine, store) {
   if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) {
     return { update() {}, destroy() {} };
@@ -42,7 +44,7 @@ export function initMediaSession(engine, store) {
     const key = `${active.id}:${active.trackId || active.title}`;
     if (key !== lastTrackKey && typeof window.MediaMetadata === 'function') {
       lastTrackKey = key;
-      const artwork = active.track.art_hash && active.track.id && active.track.source === 'library'
+      const artwork = active.track.art_hash && active.track.id && isLibrarySource(active.track.source)
         ? [{ src: `./api/art/${encodeURIComponent(active.track.id)}`, sizes: '512x512', type: 'image/jpeg' }]
         : [{ src: './icons/app-icon.svg', sizes: '512x512', type: 'image/svg+xml' }];
 

@@ -158,7 +158,13 @@ func (s *Server) Handler() http.Handler {
 	return s.handler
 }
 
-// TriggerScan runs a library scan over configured MusicDirs and publishes SSE progress/status updates.
+// StatusSnapshot returns the current status payload for SSE broadcasts.
+func (s *Server) StatusSnapshot(ctx context.Context) map[string]any {
+	return s.statusPayload(ctx)
+}
+
+// TriggerScan runs a library scan over configured MusicDirs (or forces an external
+// catalog re-import when ExternalCatalogDB is set) and publishes SSE updates.
 func (s *Server) TriggerScan(ctx context.Context) (scanner.ScanReport, error) {
 	if !s.scanning.CompareAndSwap(false, true) {
 		return scanner.ScanReport{}, errors.New("scan already in progress")
@@ -169,16 +175,39 @@ func (s *Server) TriggerScan(ctx context.Context) (scanner.ScanReport, error) {
 		s.bus.Publish("scan", map[string]any{"scanning": true})
 	}
 
-	report, err := scanner.ScanDirs(ctx, s.musicDirs, s.artDir, s.store, func(scanned, added, skipped int) {
-		if s.bus != nil && scanned%100 == 0 {
-			s.bus.Publish("scan", map[string]any{
-				"scanning": true,
-				"scanned":  scanned,
-				"added":    added,
-				"skipped":  skipped,
-			})
+	var report scanner.ScanReport
+	var err error
+	if len(s.musicDirs) == 0 && s.cfg.Mode != "cloud" && s.cfg.ExternalCatalogDB != "" {
+		importSrc := "local"
+		if s.cfg.SFTPHost != "" || s.cfg.MediaSource == "sftp" {
+			importSrc = "sftp"
 		}
-	})
+		extRep, extErr := s.store.ImportExternalCatalog(ctx, catalog.ExternalImportOpts{
+			DBPath:          s.cfg.ExternalCatalogDB,
+			Source:          importSrc,
+			OnlyBestQuality: true,
+			Force:           true,
+		})
+		err = extErr
+		report = scanner.ScanReport{
+			Scanned:   extRep.Imported + extRep.Skipped,
+			Added:     extRep.Imported,
+			Skipped:   extRep.Skipped,
+			Pruned:    extRep.Pruned,
+			ElapsedMs: float64(extRep.ElapsedMs),
+		}
+	} else {
+		report, err = scanner.ScanDirs(ctx, s.musicDirs, s.artDir, s.store, func(scanned, added, skipped int) {
+			if s.bus != nil && scanned%100 == 0 {
+				s.bus.Publish("scan", map[string]any{
+					"scanning": true,
+					"scanned":  scanned,
+					"added":    added,
+					"skipped":  skipped,
+				})
+			}
+		})
+	}
 
 	s.scanMu.Lock()
 	if err == nil {

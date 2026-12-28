@@ -5,6 +5,7 @@ import { icon } from './icons.js';
 import { saveCloudCrate } from './profile-sync.js';
 
 const TABS = [
+  { id: 'library', label: 'Library' },
   { id: 'stream', label: 'Stream' },
   { id: 'spotify', label: 'Spotify Link' },
   { id: 'media_server', label: 'Media Server' },
@@ -17,6 +18,7 @@ let appCtx = null;
 
 const crateState = {
   tab: 'stream',
+  userPickedTab: false,
   targetDeck: null, // 'A' | 'B' | null
   onPickForBeatbox: null,
   query: '',
@@ -77,7 +79,18 @@ function getBadgeInfo(track) {
   if (reason === 'drm_m4p') return { text: 'M4P DRM', cls: 'badge badge-alert' };
   if (reason === 'transcode') return { text: 'Transcode', cls: 'badge badge-info' };
   if (reason === 'unsupported') return { text: 'Unsupported', cls: 'badge badge-alert' };
+  if (track.catalog_source === 'sftp') return { text: 'NAS', cls: 'badge badge-live' };
   return { text: 'Library', cls: 'badge badge-live' };
+}
+
+function libraryTrackTotal() {
+  return Number(appCtx?.store?.getState()?.status?.library?.total_tracks || 0);
+}
+
+function hasServerLibrary() {
+  const st = appCtx?.store?.getState();
+  const caps = st?.capabilities || {};
+  return libraryTrackTotal() > 0 || Boolean(caps.localLibrary || caps.sftpLibrary || caps.gcsLibrary);
 }
 
 function filterAndRank(items) {
@@ -108,6 +121,22 @@ export async function searchCrateItems(opts = {}) {
   if (source === 'demo') return filterAndRank(demo);
   if (source === 'local_file') return filterAndRank(local);
 
+  if (source === 'library') {
+    const qp = new URLSearchParams({ limit: '50' });
+    if (query.trim()) qp.set('q', query.trim());
+    if (crateState.harmonicOnly) {
+      const ref = activeReferenceDeck();
+      if (ref?.keyCamelot) qp.set('harmonic_of', ref.keyCamelot);
+    }
+    const res = await apiGet(`api/tracks?${qp.toString()}`, { signal: opts.signal });
+    const rows = Array.isArray(res?.tracks) ? res.tracks : [];
+    return rows.map((t) => ({
+      ...t,
+      catalog_source: t.source || 'local',
+      source: 'library',
+    }));
+  }
+
   if (source === 'stream') {
     const qStr = query.trim();
     const path = qStr
@@ -126,16 +155,6 @@ export async function searchCrateItems(opts = {}) {
       } catch {
         // ignore transient server error
       }
-    }
-    try {
-      const qp = new URLSearchParams({ limit: '50' });
-      if (query.trim()) qp.set('q', query.trim());
-      const res = await apiGet(`api/tracks?${qp.toString()}`, { signal: opts.signal });
-      if (Array.isArray(res?.tracks)) {
-        out.push(...res.tracks.map((t) => ({ ...t, source: t.source || 'library' })));
-      }
-    } catch {
-      // library optional
     }
     return out;
   }
@@ -288,9 +307,19 @@ async function runLanScan() {
 
 function updateTabButtons() {
   if (!dom?.tabsWrap) return;
+  const showLib = hasServerLibrary();
+  const total = libraryTrackTotal();
+  if (crateState.tab === 'library' && !showLib) {
+    crateState.tab = 'stream';
+  }
   for (const btn of dom.tabsWrap.querySelectorAll('button[data-tab]')) {
-    const active = btn.dataset.tab === crateState.tab;
-    btn.className = active ? 'chip active' : 'chip';
+    const tabId = btn.dataset.tab;
+    if (tabId === 'library') {
+      btn.classList.toggle('hidden', !showLib);
+      btn.textContent = total > 0 ? `Library (${total.toLocaleString()})` : 'Library';
+    }
+    const active = tabId === crateState.tab;
+    btn.className = `${active ? 'chip active' : 'chip'}${tabId === 'library' && !showLib ? ' hidden' : ''}`;
     btn.setAttribute('aria-pressed', active ? 'true' : 'false');
   }
   if (dom?.harmonicBtn) {
@@ -316,6 +345,28 @@ function renderAuxPanel() {
   if (!dom?.auxPanel) return;
   clear(dom.auxPanel);
   const st = appCtx?.store?.getState();
+
+  if (crateState.tab === 'library') {
+    const total = libraryTrackTotal();
+    const isSftp = Boolean(st?.capabilities?.sftpLibrary);
+    const desc = total > 0
+      ? `${total.toLocaleString()} ${isSftp ? 'NAS library' : 'server library'} tracks ready for instant dual-deck and speaker playback.`
+      : 'Server music catalog ready.';
+    const loadPairBtn = crateState.results.length >= 2
+      ? h('button', {
+        type: 'button',
+        class: 'btn btn-primary btn-sm',
+        onClick: () => loadPairToDecks(crateState.results),
+      }, [icon('music', 14), 'Load Top 2 (A+B)'])
+      : null;
+    mount(dom.auxPanel, [
+      h('div', { class: 'crate-aux-row' }, [
+        h('span', { class: 'deck-track-artist' }, desc),
+        loadPairBtn,
+      ]),
+    ]);
+    return;
+  }
 
   if (crateState.tab === 'stream') {
     if (crateState.playlists.length > 0) {
@@ -793,6 +844,7 @@ function buildDialog() {
         'aria-pressed': tab.id === crateState.tab ? 'true' : 'false',
         onClick: () => {
           crateState.tab = tab.id;
+          crateState.userPickedTab = true;
           crateState.selectedPlaylistId = null;
           crateState.results = [];
           renderAll();
@@ -876,6 +928,9 @@ export function initCrateDialog(dialogEl, ctx) {
   dialogRoot = dialogEl;
   appCtx = ctx;
   buildDialog();
+  appCtx?.store?.subscribe(() => {
+    if (dialogRoot?.open) updateTabButtons();
+  });
 }
 
 export function openCrate(optsOrQuery = '', initialSource = '') {
@@ -902,6 +957,11 @@ export function openCrate(optsOrQuery = '', initialSource = '') {
   }
   if (source && TABS.some((t) => t.id === source)) {
     crateState.tab = source;
+  } else if (!crateState.userPickedTab) {
+    crateState.tab = libraryTrackTotal() > 0 ? 'library' : 'stream';
+  }
+  if (crateState.tab === 'library' && !hasServerLibrary()) {
+    crateState.tab = 'stream';
   }
 
   const st = appCtx?.store?.getState();

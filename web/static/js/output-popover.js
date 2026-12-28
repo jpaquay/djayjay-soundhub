@@ -1,6 +1,7 @@
 import { apiGet, apiPost } from './api.js';
 import { clamp, h, clear, mount } from './dom.js';
 import { icon } from './icons.js';
+import { isLibrarySource } from './state.js';
 
 let popoverRoot = null;
 let appCtx = null;
@@ -20,12 +21,12 @@ function activeServerTrackId() {
   const st = appCtx?.store?.getState();
   const deckA = st?.decks?.A;
   const deckB = st?.decks?.B;
-  if (deckA?.playing && deckA?.track?.id != null && deckA.track.source === 'library') return deckA.track.id;
-  if (deckB?.playing && deckB?.track?.id != null && deckB.track.source === 'library') return deckB.track.id;
-  if (deckA?.track?.id != null && deckA.track.source === 'library') return deckA.track.id;
-  if (deckB?.track?.id != null && deckB.track.source === 'library') return deckB.track.id;
+  if (deckA?.playing && deckA?.track?.id != null && isLibrarySource(deckA.track.source)) return deckA.track.id;
+  if (deckB?.playing && deckB?.track?.id != null && isLibrarySource(deckB.track.source)) return deckB.track.id;
+  if (deckA?.track?.id != null && isLibrarySource(deckA.track.source)) return deckA.track.id;
+  if (deckB?.track?.id != null && isLibrarySource(deckB.track.source)) return deckB.track.id;
   const q = st?.crate?.queue || [];
-  const libItem = q.find((t) => t?.id != null && t?.source === 'library');
+  const libItem = q.find((t) => t?.id != null && isLibrarySource(t?.source));
   return libItem ? libItem.id : null;
 }
 
@@ -33,8 +34,8 @@ function hasAnyBrowserAudioSource() {
   const st = appCtx?.store?.getState();
   const deckA = st?.decks?.A;
   const deckB = st?.decks?.B;
-  const aLocal = Boolean(deckA?.track && deckA.track.source !== 'library');
-  const bLocal = Boolean(deckB?.track && deckB.track.source !== 'library');
+  const aLocal = Boolean(deckA?.track && !isLibrarySource(deckA.track.source));
+  const bLocal = Boolean(deckB?.track && !isLibrarySource(deckB.track.source));
   return { aLocal, bLocal, anyPlayingLocal: Boolean((deckA?.playing && aLocal) || (deckB?.playing && bLocal)) };
 }
 
@@ -55,7 +56,7 @@ function resolveEffectiveMode(requestedMode) {
   const relayReady = Boolean(caps.relayAvailable ?? outputs.relay_available ?? true);
   const { anyPlayingLocal } = hasAnyBrowserAudioSource();
   const trackId = activeServerTrackId();
-  const qIds = (st?.crate?.queue || []).filter((t) => t?.source === 'library' && t?.id != null);
+  const qIds = (st?.crate?.queue || []).filter((t) => isLibrarySource(t?.source) && t?.id != null);
 
   if (anyPlayingLocal && relayReady) {
     return 'live_relay';
@@ -121,7 +122,7 @@ async function selectBrowserSink(sinkId) {
 async function selectOutput(family, targetId = null, requestedMode = getRoutingMode()) {
   const state = appCtx?.store?.getState();
   const qIds = (state?.crate?.queue || [])
-    .filter((t) => t?.source === 'library' && t?.id != null)
+    .filter((t) => isLibrarySource(t?.source) && t?.id != null)
     .map((t) => t.id);
   const trackId = activeServerTrackId();
 

@@ -1334,3 +1334,78 @@ func TestLANPlaybackRouteWiringAndCSRFFailClosed(t *testing.T) {
 		t.Fatalf("public IP POST /api/outputs/cast/wake = %d, want 401", recWakePub.Code)
 	}
 }
+
+type mockAPISSHOpener struct {
+	data map[string][]byte
+}
+
+func (m *mockAPISSHOpener) OpenRemoteFile(_ context.Context, absRemotePath string) (io.ReadCloser, error) {
+	b, ok := m.data[absRemotePath]
+	if !ok {
+		return nil, media.ErrNotFound
+	}
+	return io.NopCloser(bytes.NewReader(b)), nil
+}
+
+func (m *mockAPISSHOpener) Close() error { return nil }
+
+func TestSFTPAudioCapabilityAndStreamingRoute(t *testing.T) {
+	env := newTestEnv(t, nil)
+	wavBytes := makeMinimalWAV(1)
+	sftpProv, err := media.NewSFTPProvider(media.SFTPConfig{
+		Host:          "192.168.10.25",
+		Port:          22,
+		User:          "reader",
+		Root:          "/volume1/music",
+		Cache:         env.cache,
+		DisableFFmpeg: true,
+		Opener: &mockAPISSHOpener{
+			data: map[string][]byte{
+				"/volume1/music/NAS/groove.wav": wavBytes,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.provider.SetSFTP(sftpProv)
+
+	tid, err := env.store.UpsertTrack(context.Background(), catalog.Track{
+		Path:           "NAS/groove.wav",
+		Source:         "sftp",
+		Title:          "NAS Groove",
+		Artist:         "Storage Unit",
+		DurationMs:     1000,
+		Format:         "wav",
+		PlayableReason: "native",
+		FileSize:       int64(len(wavBytes)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify sftp_library capability is advertised.
+	resCap, err := http.Get(env.ts.URL + "/api/capabilities")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var capBody map[string]any
+	_ = json.NewDecoder(resCap.Body).Decode(&capBody)
+	resCap.Body.Close()
+	if capBody["sftp_library"] != true {
+		t.Fatalf("expected sftp_library=true, got %v", capBody["sftp_library"])
+	}
+
+	// Verify Range GET /api/audio/{id} streams the remote SFTP payload cleanly.
+	req, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("%s/api/audio/%d", env.ts.URL, tid), nil)
+	req.Header.Set("Range", "bytes=0-11")
+	resAudio, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slice, _ := io.ReadAll(resAudio.Body)
+	resAudio.Body.Close()
+	if resAudio.StatusCode != http.StatusPartialContent || string(slice[:4]) != "RIFF" {
+		t.Fatalf("SFTP audio Range GET failed: status=%d body=%q", resAudio.StatusCode, string(slice))
+	}
+}
