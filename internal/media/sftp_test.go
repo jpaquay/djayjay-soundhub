@@ -3,7 +3,9 @@ package media
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/pem"
@@ -415,5 +417,104 @@ func serveMockSSHConn(c net.Conn, cfg *ssh.ServerConfig, files map[string][]byte
 				}
 			}
 		}(ch, requests)
+	}
+}
+
+func TestSSHExecOpenerSelectsPinnedHostKeyAlgorithm(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+
+	clientPub, clientPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientPEMBlock, err := ssh.MarshalPrivateKey(clientPriv, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(tmp, "id_ed25519")
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(clientPEMBlock), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	clientSSHPub, err := ssh.NewPublicKey(clientPub)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Register an unpinned ECDSA host key first and a pinned ed25519 host key second.
+	ecdsaPriv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecdsaSigner, err := ssh.NewSignerFromKey(ecdsaPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, edPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edSigner, err := ssh.NewSignerFromKey(edPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	expectedAudio := []byte("ID3\x04\x00\x00\x00\x00\x00\x00PINNED_ALGO_AUDIO")
+	targetPath := "/volume1/music/NAS/pinned.mp3"
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	_, portStr, _ := net.SplitHostPort(ln.Addr().String())
+	port, _ := strconv.Atoi(portStr)
+
+	srvCfg := &ssh.ServerConfig{
+		PublicKeyCallback: func(conn ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+			if conn.User() == "media" && bytes.Equal(key.Marshal(), clientSSHPub.Marshal()) {
+				return &ssh.Permissions{}, nil
+			}
+			return nil, errors.New("unauthorized")
+		},
+	}
+	srvCfg.AddHostKey(ecdsaSigner)
+	srvCfg.AddHostKey(edSigner)
+
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go serveMockSSHConn(c, srvCfg, map[string][]byte{targetPath: expectedAudio})
+		}
+	}()
+
+	// Pin only the ed25519 host key in known_hosts.
+	khPath := filepath.Join(tmp, "known_hosts")
+	khLine := fmt.Sprintf("[127.0.0.1]:%d %s", port, string(ssh.MarshalAuthorizedKey(edSigner.PublicKey())))
+	if err := os.WriteFile(khPath, []byte(khLine), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	opener, err := newSSHExecOpener("127.0.0.1", port, "media", keyPath, khPath, true)
+	if err != nil {
+		t.Fatalf("newSSHExecOpener: %v", err)
+	}
+	defer func() { _ = opener.Close() }()
+
+	if len(opener.hostKeyAlgos) != 1 || opener.hostKeyAlgos[0] != ssh.KeyAlgoED25519 {
+		t.Fatalf("expected pinned HostKeyAlgorithms=[%s], got %v", ssh.KeyAlgoED25519, opener.hostKeyAlgos)
+	}
+
+	rc, err := opener.OpenRemoteFile(context.Background(), targetPath)
+	if err != nil {
+		t.Fatalf("OpenRemoteFile failed when server also offered unpinned ECDSA key: %v", err)
+	}
+	got, err := io.ReadAll(rc)
+	_ = rc.Close()
+	if err != nil || !bytes.Equal(got, expectedAudio) {
+		t.Fatalf("unexpected SSH payload: err=%v len=%d", err, len(got))
 	}
 }

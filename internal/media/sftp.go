@@ -341,10 +341,74 @@ type sshExecOpener struct {
 	user          string
 	signer        ssh.Signer
 	hostKeyCB     ssh.HostKeyCallback
+	hostKeyAlgos  []string
 	allowLoopback bool
 
 	mu     sync.Mutex
 	client *ssh.Client
+}
+
+func knownHostKeyAlgorithms(knownHostsFile, addr string) []string {
+	raw, err := os.ReadFile(knownHostsFile)
+	if err != nil {
+		return nil
+	}
+	target := knownhosts.Normalize(addr)
+	seenTypes := make(map[string]bool)
+	rest := raw
+	for len(rest) > 0 {
+		marker, hosts, pubKey, _, next, perr := ssh.ParseKnownHosts(rest)
+		if perr != nil {
+			if errors.Is(perr, io.EOF) {
+				break
+			}
+			idx := bytes.IndexByte(rest, '\n')
+			if idx < 0 {
+				break
+			}
+			rest = rest[idx+1:]
+			continue
+		}
+		rest = next
+		if marker == "revoked" || pubKey == nil {
+			continue
+		}
+		matched := false
+		for _, h := range hosts {
+			if knownhosts.Normalize(h) == target {
+				matched = true
+				break
+			}
+		}
+		if matched {
+			seenTypes[pubKey.Type()] = true
+		}
+	}
+	if len(seenTypes) == 0 {
+		return nil
+	}
+	var algos []string
+	added := make(map[string]bool)
+	addAlgo := func(a string) {
+		if !added[a] {
+			added[a] = true
+			algos = append(algos, a)
+		}
+	}
+	if seenTypes[ssh.KeyAlgoED25519] {
+		addAlgo(ssh.KeyAlgoED25519)
+		delete(seenTypes, ssh.KeyAlgoED25519)
+	}
+	if seenTypes[ssh.KeyAlgoRSA] {
+		addAlgo(ssh.KeyAlgoRSASHA512)
+		addAlgo(ssh.KeyAlgoRSASHA256)
+		addAlgo(ssh.KeyAlgoRSA)
+		delete(seenTypes, ssh.KeyAlgoRSA)
+	}
+	for kt := range seenTypes {
+		addAlgo(kt)
+	}
+	return algos
 }
 
 func newSSHExecOpener(host string, port int, user, keyFile, knownHostsFile string, allowLoopback bool) (*sshExecOpener, error) {
@@ -360,12 +424,14 @@ func newSSHExecOpener(host string, port int, user, keyFile, knownHostsFile strin
 	if err != nil {
 		return nil, fmt.Errorf("media: load ssh known_hosts: %w", err)
 	}
+	addr := net.JoinHostPort(host, strconv.Itoa(port))
 
 	return &sshExecOpener{
-		addr:          net.JoinHostPort(host, strconv.Itoa(port)),
+		addr:          addr,
 		user:          user,
 		signer:        signer,
 		hostKeyCB:     hostKeyCB,
+		hostKeyAlgos:  knownHostKeyAlgorithms(knownHostsFile, addr),
 		allowLoopback: allowLoopback,
 	}, nil
 }
@@ -407,10 +473,11 @@ func (o *sshExecOpener) dialLocked(ctx context.Context) (*ssh.Client, error) {
 	_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
 
 	sshCfg := &ssh.ClientConfig{
-		User:            o.user,
-		Auth:            []ssh.AuthMethod{ssh.PublicKeys(o.signer)},
-		HostKeyCallback: o.hostKeyCB,
-		Timeout:         10 * time.Second,
+		User:              o.user,
+		Auth:              []ssh.AuthMethod{ssh.PublicKeys(o.signer)},
+		HostKeyCallback:   o.hostKeyCB,
+		HostKeyAlgorithms: o.hostKeyAlgos,
+		Timeout:           10 * time.Second,
 	}
 	cc, chans, reqs, err := ssh.NewClientConn(conn, o.addr, sshCfg)
 	if err != nil {
