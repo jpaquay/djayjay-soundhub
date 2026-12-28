@@ -1418,7 +1418,7 @@ func TestTriggerScanPrioritizesExternalCatalogDBOverMusicDirs(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := extStore.UpsertTrack(context.Background(), catalog.Track{
-		Path:           "SynAck/from_external.mp3",
+		Path:           "NAS/from_external.mp3",
 		Source:         "sftp",
 		Title:          "External Import Track",
 		Artist:         "NAS Artist",
