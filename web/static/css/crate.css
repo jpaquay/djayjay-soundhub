@@ -91,6 +91,11 @@
   background: var(--surface-high);
 }
 
+.crate-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 .crate-row.active {
   border-color: var(--accent);
   background: var(--deck-a-soft);

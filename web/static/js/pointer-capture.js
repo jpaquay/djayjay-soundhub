@@ -123,11 +123,43 @@ export function attachMomentaryPad(el, handlers = {}) {
   el.addEventListener('pointerup', release);
   el.addEventListener('pointercancel', release);
 
+  let activeKey = null;
+  const onKeyDown = (ev) => {
+    if (activeKey !== null || ev.repeat) return;
+    if (ev.key !== ' ' && ev.key !== 'Enter') return;
+    ev.preventDefault();
+    activeKey = ev.key;
+    el.classList.add('is-held');
+    el.setAttribute('aria-pressed', 'true');
+    if (typeof handlers.onPress === 'function') {
+      handlers.onPress(ev);
+    }
+  };
+  const releaseKey = (ev) => {
+    if (activeKey === null) return;
+    if (ev.type === 'keyup' && ev.key !== activeKey) return;
+    activeKey = null;
+    el.classList.remove('is-held');
+    el.setAttribute('aria-pressed', 'false');
+    if (typeof handlers.onRelease === 'function') {
+      handlers.onRelease(ev);
+    }
+  };
+
+  el.setAttribute('aria-pressed', 'false');
+  el.addEventListener('keydown', onKeyDown);
+  el.addEventListener('keyup', releaseKey);
+  el.addEventListener('blur', releaseKey);
+
   return () => {
     activePointerId = null;
+    activeKey = null;
     el.removeEventListener('pointerdown', onDown);
     el.removeEventListener('pointerup', release);
     el.removeEventListener('pointercancel', release);
+    el.removeEventListener('keydown', onKeyDown);
+    el.removeEventListener('keyup', releaseKey);
+    el.removeEventListener('blur', releaseKey);
   };
 }
 
@@ -158,6 +190,7 @@ export function createVerticalFader(opts) {
 
   const thumbBadge = h('span', { class: 'v-fader-pct tabular' }, `${Math.round(((current - min) / Math.max(1e-6, max - min)) * 100)}%`);
 
+  const initialPct = Math.round(((current - min) / Math.max(1e-6, max - min)) * 100);
   const hiddenRange = h('input', {
     type: 'range',
     class: 'v-fader-sr-range',
@@ -167,6 +200,10 @@ export function createVerticalFader(opts) {
     value: String(current),
     'aria-label': opts.label,
     'aria-orientation': 'vertical',
+    'aria-valuemin': String(min),
+    'aria-valuemax': String(max),
+    'aria-valuenow': String(current),
+    'aria-valuetext': `${initialPct} percent`,
     onInput: (ev) => {
       setValue(Number(ev.target.value), true);
     },
@@ -184,8 +221,11 @@ export function createVerticalFader(opts) {
     const snapped = Math.round(clamp(nextVal, min, max) / step) * step;
     current = clamp(Number(snapped.toFixed(4)), min, max);
     const ratio = (current - min) / Math.max(1e-6, max - min);
+    const pct = Math.round(ratio * 100);
     fillEl.className = `v-fader-fill scale-vertical ${scaleClass(ratio)}`;
-    thumbBadge.textContent = `${Math.round(ratio * 100)}%`;
+    thumbBadge.textContent = `${pct}%`;
+    hiddenRange.setAttribute('aria-valuenow', String(current));
+    hiddenRange.setAttribute('aria-valuetext', `${pct} percent`);
     if (document.activeElement !== hiddenRange) {
       hiddenRange.value = String(current);
     }

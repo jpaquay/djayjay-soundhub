@@ -450,7 +450,7 @@ func (m *SubsonicManager) OpenStream(ctx context.Context, songID string, rangeHe
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUpstreamFailed, err)
 	}
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent && resp.StatusCode != http.StatusRequestedRangeNotSatisfiable {
 		_ = resp.Body.Close()
 		return nil, fmt.Errorf("%w: subsonic stream HTTP %d", ErrUpstreamFailed, resp.StatusCode)
 	}

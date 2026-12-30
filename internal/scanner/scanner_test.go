@@ -380,12 +380,19 @@ func FuzzParseAudioTags(f *testing.F) {
 	f.Add(buildM4AFixture(true), "seed.m4p")
 	f.Add([]byte("ID3\x04\x00\x00\x7f\x7f\x7f\x7f"), "corrupt.mp3")
 	f.Add([]byte("FORM\x00\x00\x00\x10AIFFCOMM\xff\xff\xff\xff"), "corrupt.aiff")
+	f.Add([]byte("ftypM4A \x00\x00\x00\x30mvhd\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\xff\xff\xff\xff\xff\xff\xff\xff"), "overflow.m4a")
+	f.Add([]byte("OggS\x00\x00\xfe\xff\xff\xff\xff\xff\xff\xff\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x1c\x01vorbis\x00\x00\x00\x00\x02\x44\xac\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"), "overflow.ogg")
+	f.Add([]byte{0x30, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 1, 0, 0, 0, 0, 0}, "overflow.wma")
+	f.Add([]byte("ID3\x03\x00\x00\x00\x00\x00\x16APIC\x00\x00\x00\x0c\x00\x00\x01image/png\x00\x03"), "bad_apic.mp3")
 
 	f.Fuzz(func(t *testing.T, data []byte, name string) {
 		if len(data) > 512*1024 {
 			return
 		}
-		_, _ = ParseAudioBytes(data, name)
+		meta, _ := ParseAudioBytes(data, name)
+		if meta.DurationMs < 0 {
+			t.Fatalf("negative DurationMs=%d for name=%q len=%d", meta.DurationMs, name, len(data))
+		}
 	})
 }
 
@@ -485,5 +492,68 @@ func TestScanDirsIncrementalSymlinkEscapeAndPrune(t *testing.T) {
 	}
 	if rep3.Pruned != 1 || rep3.Skipped != 2 {
 		t.Fatalf("expected pruned=1, skipped=2, got %+v", rep3)
+	}
+}
+
+func TestParseAudioOverflowAndMalformedAPIC(t *testing.T) {
+	// 1. MP4 mvhd v1 with uint64 max duration must not overflow to negative DurationMs.
+	mvhd := make([]byte, 32)
+	mvhd[0] = 1 // version 1
+	binary.BigEndian.PutUint32(mvhd[20:24], 1)
+	binary.BigEndian.PutUint64(mvhd[24:32], ^uint64(0))
+	var mp4 bytes.Buffer
+	writeBox := func(typ string, payload []byte) {
+		var sz [4]byte
+		binary.BigEndian.PutUint32(sz[:], uint32(8+len(payload)))
+		mp4.Write(sz[:])
+		mp4.WriteString(typ)
+		mp4.Write(payload)
+	}
+	writeBox("ftyp", []byte("M4A \x00\x00\x00\x00M4A "))
+	var moov bytes.Buffer
+	var mSz [4]byte
+	binary.BigEndian.PutUint32(mSz[:], uint32(8+len(mvhd)))
+	moov.Write(mSz[:])
+	moov.WriteString("mvhd")
+	moov.Write(mvhd)
+	writeBox("moov", moov.Bytes())
+	metaMP4, err := ParseAudioBytes(mp4.Bytes(), "huge.m4a")
+	if err != nil || metaMP4.DurationMs != 0 {
+		t.Fatalf("expected safe DurationMs=0 on overflow mvhd, got %d (err=%v)", metaMP4.DurationMs, err)
+	}
+
+	// 2. OGG with huge granule position must not overflow to negative DurationMs.
+	var ogg bytes.Buffer
+	writeOgg := func(granule uint64, pkt []byte) {
+		ogg.WriteString("OggS")
+		ogg.Write([]byte{0, 0})
+		var g [8]byte
+		binary.LittleEndian.PutUint64(g[:], granule)
+		ogg.Write(g[:])
+		ogg.Write([]byte{1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, byte(len(pkt))})
+		ogg.Write(pkt)
+	}
+	var idPkt [28]byte
+	idPkt[0] = 1
+	copy(idPkt[1:7], "vorbis")
+	binary.LittleEndian.PutUint32(idPkt[12:16], 44100)
+	writeOgg(^uint64(1), idPkt[:])
+	metaOGG, err := ParseAudioBytes(ogg.Bytes(), "huge.ogg")
+	if err != nil || metaOGG.DurationMs != 0 {
+		t.Fatalf("expected safe DurationMs=0 on overflow OGG granule, got %d (err=%v)", metaOGG.DurationMs, err)
+	}
+
+	// 3. UTF-16 APIC missing double-NUL description terminator must return empty art.
+	art, mime := parseID3Picture(3, []byte{1, 'i', 'm', 'a', 'g', 'e', '/', 'p', 'n', 'g', 0, 3, 'A', 0, 'B'})
+	if len(art) != 0 || mime != "" {
+		t.Fatalf("expected empty art for unterminated UTF-16 APIC description, got len=%d mime=%q", len(art), mime)
+	}
+
+	// 4. safeDurationMs direct check.
+	if got := safeDurationMs(^uint64(0), 1); got != 0 {
+		t.Fatalf("safeDurationMs overflow = %d, want 0", got)
+	}
+	if got := safeDurationMs(88200, 44100); got != 2000 {
+		t.Fatalf("safeDurationMs(88200, 44100) = %d, want 2000", got)
 	}
 }

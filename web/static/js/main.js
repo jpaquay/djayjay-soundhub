@@ -727,17 +727,37 @@ function init() {
     setTimeout(() => refreshOutputs(), 0);
   });
 
+  const modeTabButtons = Array.from(document.querySelectorAll('button[data-mode-pick]'));
   const syncHeaderModeTabs = () => {
     const st = store.getState();
     const isSmall = typeof window !== 'undefined' && window.innerWidth < 1024;
     const eff = isSmall && st.density === 'pro' ? 'party' : st.density;
-    for (const btn of document.querySelectorAll('button[data-mode-pick]')) {
+    for (const btn of modeTabButtons) {
       const act = btn.dataset.modePick === eff;
       btn.classList.toggle('active', act);
       btn.setAttribute('aria-selected', act ? 'true' : 'false');
+      btn.tabIndex = act ? 0 : -1;
     }
   };
-  for (const btn of document.querySelectorAll('button[data-mode-pick]')) {
+  const modeTabList = document.querySelector('.header-mode-switch[role="tablist"]');
+  modeTabList?.addEventListener('keydown', (ev) => {
+    const visibleTabs = modeTabButtons.filter((b) => b.offsetParent !== null);
+    if (!visibleTabs.length) return;
+    const idx = visibleTabs.indexOf(document.activeElement);
+    if (idx < 0) return;
+    let nextIdx = -1;
+    if (ev.key === 'ArrowRight') nextIdx = (idx + 1) % visibleTabs.length;
+    else if (ev.key === 'ArrowLeft') nextIdx = (idx - 1 + visibleTabs.length) % visibleTabs.length;
+    else if (ev.key === 'Home') nextIdx = 0;
+    else if (ev.key === 'End') nextIdx = visibleTabs.length - 1;
+    if (nextIdx >= 0) {
+      ev.preventDefault();
+      const target = visibleTabs[nextIdx];
+      if (target.dataset.modePick) actions.setDensity(target.dataset.modePick);
+      target.focus();
+    }
+  });
+  for (const btn of modeTabButtons) {
     btn.addEventListener('click', () => {
       const pick = btn.dataset.modePick;
       if (pick) actions.setDensity(pick);

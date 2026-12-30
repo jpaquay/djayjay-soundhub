@@ -192,43 +192,63 @@ function drawXyPad(canvas, x, y) {
   ctx.restore();
 }
 
+function crossfaderValueText(v) {
+  const n = clamp(Number(v) || 0, 0, 1);
+  if (n <= 0.05) return 'Full Deck A';
+  if (n >= 0.95) return 'Full Deck B';
+  if (Math.abs(n - 0.5) <= 0.05) return 'Center blend';
+  const pctB = Math.round(n * 100);
+  return `${100 - pctB} percent Deck A, ${pctB} percent Deck B`;
+}
+
 function createXyPadWidget(getDeckId) {
   const engine = appCtx.engine;
   const fxState = { x: 0.35, y: 0.5, wet: 0 };
+  const suffix = String(getDeckId() || 'a').toLowerCase();
 
   const xyCanvas = h('canvas', {
     class: 'xy-pad-canvas',
+    role: 'img',
     width: '240',
     height: '88',
-    'aria-label': 'Delay and Tone XY FX pad',
+    'aria-label': `Deck ${getDeckId()} delay and tone XY FX pad`,
   });
 
+  const fxXId = `fx-x-${suffix}`;
+  const fxYId = `fx-y-${suffix}`;
+  const fxWetId = `fx-wet-${suffix}`;
   const fxXSlider = h('input', {
+    id: fxXId,
     type: 'range',
     class: 'range-touch',
     min: '0',
     max: '1',
     step: '0.01',
     value: String(fxState.x),
-    'aria-label': 'FX delay time',
+    'aria-label': `Deck ${getDeckId()} FX delay time`,
+    'aria-valuetext': `${Math.round(fxState.x * 100)} percent`,
   });
   const fxYSlider = h('input', {
+    id: fxYId,
     type: 'range',
     class: 'range-touch',
     min: '0',
     max: '1',
     step: '0.01',
     value: String(fxState.y),
-    'aria-label': 'FX bandpass tone',
+    'aria-label': `Deck ${getDeckId()} FX bandpass tone`,
+    'aria-valuetext': `${Math.round(fxState.y * 100)} percent`,
   });
   const fxWetSlider = h('input', {
+    id: fxWetId,
     type: 'range',
     class: 'range-touch',
     min: '0',
     max: '1',
     step: '0.01',
     value: String(fxState.wet),
-    'aria-label': 'FX wet mix',
+    'aria-label': `Deck ${getDeckId()} FX wet mix`,
+    'aria-valuetext': `${Math.round(fxState.wet * 100)} percent`,
   });
 
   function applyFx(x, y, wet) {
@@ -238,6 +258,9 @@ function createXyPadWidget(getDeckId) {
     fxXSlider.value = String(fxState.x);
     fxYSlider.value = String(fxState.y);
     fxWetSlider.value = String(fxState.wet);
+    fxXSlider.setAttribute('aria-valuetext', `${Math.round(fxState.x * 100)} percent`);
+    fxYSlider.setAttribute('aria-valuetext', `${Math.round(fxState.y * 100)} percent`);
+    fxWetSlider.setAttribute('aria-valuetext', `${Math.round(fxState.wet * 100)} percent`);
     engine.setFX(getDeckId(), fxState.x, fxState.y, fxState.wet);
     drawXyPad(xyCanvas, fxState.x, fxState.y);
   }
@@ -267,10 +290,10 @@ function createXyPadWidget(getDeckId) {
     h('div', { class: 'control-label' }, [h('span', null, 'FX XY Pad (Delay / Tone)'), h('span', null, 'Wet')]),
     xyCanvas,
     h('div', { class: 'mixer-eq-grid' }, [
-      h('div', { class: 'control-pair' }, [h('label', { class: 'control-label' }, 'X Delay'), fxXSlider]),
-      h('div', { class: 'control-pair' }, [h('label', { class: 'control-label' }, 'Y Tone'), fxYSlider]),
+      h('div', { class: 'control-pair' }, [h('label', { class: 'control-label', for: fxXId }, 'X Delay'), fxXSlider]),
+      h('div', { class: 'control-pair' }, [h('label', { class: 'control-label', for: fxYId }, 'Y Tone'), fxYSlider]),
     ]),
-    h('div', { class: 'control-pair' }, [h('label', { class: 'control-label' }, 'FX Wet'), fxWetSlider]),
+    h('div', { class: 'control-pair' }, [h('label', { class: 'control-label', for: fxWetId }, 'FX Wet'), fxWetSlider]),
   ]);
 }
 
@@ -333,6 +356,7 @@ function createPartyDeckPanel(deckId) {
     type: 'button',
     class: 'btn btn-primary btn-sm',
     dataset: { action: `open-crate-${deckId.toLowerCase()}` },
+    'aria-label': `Load track to Deck ${deckId}`,
     onClick: () => appCtx.openCrate({ targetDeck: deckId }),
   }, [icon('search', 14), 'Load']);
 
@@ -361,6 +385,7 @@ function createPartyDeckPanel(deckId) {
     type: 'button',
     class: 'btn btn-primary',
     'aria-pressed': 'false',
+    'aria-label': `Play Deck ${deckId}`,
     onClick: () => engine.togglePlay(deckId, { autoSync: appCtx.store.getState().autoSyncEnabled }),
   }, [icon('play', 16), 'Play']);
 
@@ -368,12 +393,15 @@ function createPartyDeckPanel(deckId) {
     type: 'button',
     class: 'btn btn-secondary',
     title: 'Jump to Auto-Cue point',
+    'aria-label': `Cue Deck ${deckId}`,
     onClick: () => engine.jumpCue(deckId, 0),
   }, [icon('cue', 16), 'Cue']);
 
   const syncBtn = h('button', {
     type: 'button',
     class: 'btn btn-secondary',
+    'aria-pressed': 'false',
+    'aria-label': `Sync Deck ${deckId} BPM`,
     onClick: () => {
       engine.syncDeck(deckId);
       const st = engine.getDeckState(deckId);
@@ -419,6 +447,7 @@ function createPartyDeckPanel(deckId) {
     timeEl,
     emptyCtaRow,
     playBtn,
+    syncBtn,
     filterSlider,
   };
 }
@@ -430,6 +459,8 @@ function createPartyMixerColumn() {
   const fadeToABtn = h('button', {
     type: 'button',
     class: 'btn btn-primary btn-sm',
+    'aria-pressed': 'false',
+    'aria-label': 'Fade A (4 seconds)',
     onClick: () => triggerAutoFade('A'),
   }, [icon('arrowLeft', 14), 'Fade A']);
 
@@ -445,9 +476,12 @@ function createPartyMixerColumn() {
   const fadeToBBtn = h('button', {
     type: 'button',
     class: 'btn btn-primary btn-sm',
+    'aria-pressed': 'false',
+    'aria-label': 'Fade B (4 seconds)',
     onClick: () => triggerAutoFade('B'),
   }, ['Fade B', icon('arrowRight', 14)]);
 
+  const initXf = appCtx.store.getState().crossfader ?? 0.5;
   const crossfaderInput = h('input', {
     type: 'range',
     class: 'crossfader range-touch',
@@ -455,28 +489,33 @@ function createPartyMixerColumn() {
     min: '0',
     max: '1',
     step: '0.005',
-    value: String(appCtx.store.getState().crossfader ?? 0.5),
+    value: String(initXf),
     'aria-label': 'Party crossfader A to B',
-    'aria-valuetext': 'Center blend',
+    'aria-valuetext': crossfaderValueText(initXf),
     onInput: (ev) => {
       engine.cancelAutoFade();
       appCtx.actions.setAutoFadeActive(null);
       const v = Number(ev.target.value);
+      crossfaderInput.setAttribute('aria-valuetext', crossfaderValueText(v));
       engine.setCrossfader(v);
       appCtx.actions.setCrossfader(v);
     },
   });
 
+  const initMaster = appCtx.store.getState().masterVolume ?? 0.85;
   const masterSlider = h('input', {
+    id: 'party-master-volume',
     type: 'range',
     class: 'range-touch',
     min: '0',
     max: '1.2',
     step: '0.01',
-    value: String(appCtx.store.getState().masterVolume ?? 0.85),
+    value: String(initMaster),
     'aria-label': 'Master output volume',
+    'aria-valuetext': `${Math.round(initMaster * 100)} percent`,
     onInput: (ev) => {
       const v = Number(ev.target.value);
+      masterSlider.setAttribute('aria-valuetext', `${Math.round(v * 100)} percent`);
       engine.setMasterGain(v);
       appCtx.actions.setMasterVolume(v);
     },
@@ -487,6 +526,7 @@ function createPartyMixerColumn() {
     sfxGrid.appendChild(h('button', {
       type: 'button',
       class: 'pad-btn',
+      'aria-label': `Trigger ${pad.label} sound effect`,
       onClick: async () => {
         await engine.resume();
         engine.getSampler().trigger(pad.id, 0.85);
@@ -505,7 +545,7 @@ function createPartyMixerColumn() {
       crossfaderInput,
     ]),
     h('div', { class: 'control-pair' }, [
-      h('label', { class: 'control-label' }, 'Master Volume'),
+      h('label', { class: 'control-label', for: 'party-master-volume' }, 'Master Volume'),
       masterSlider,
     ]),
     h('div', { class: 'party-sfx-panel' }, [
@@ -600,6 +640,7 @@ function createProDeckPanel(deckId) {
 
   const jogCanvas = h('canvas', {
     class: 'jog-surface',
+    role: 'img',
     width: '118',
     height: '118',
     'aria-label': `Deck ${deckId} jog wheel`,
@@ -630,18 +671,22 @@ function createProDeckPanel(deckId) {
     type: 'button',
     class: 'btn btn-primary',
     'aria-pressed': 'false',
+    'aria-label': `Play Deck ${deckId}`,
     onClick: () => engine.togglePlay(deckId),
   }, [icon('play', 16), 'Play']);
 
   const cueBtn = h('button', {
     type: 'button',
     class: 'btn btn-secondary',
+    'aria-label': `Cue Deck ${deckId}`,
     onClick: () => engine.jumpCue(deckId, 0),
   }, [icon('cue', 16), 'Cue']);
 
   const syncBtn = h('button', {
     type: 'button',
     class: 'btn btn-secondary',
+    'aria-pressed': 'false',
+    'aria-label': `Sync Deck ${deckId} BPM`,
     onClick: () => {
       engine.syncDeck(deckId);
       const st = engine.getDeckState(deckId);
@@ -654,6 +699,7 @@ function createProDeckPanel(deckId) {
     type: 'button',
     class: 'btn btn-ghost btn-sm',
     'aria-pressed': 'false',
+    'aria-label': `Slip mode Deck ${deckId}`,
     onClick: () => engine.setSlip(deckId, !engine.getDeckState(deckId).slipActive),
   }, [icon('slip', 14), 'Slip']);
 
@@ -661,6 +707,7 @@ function createProDeckPanel(deckId) {
     type: 'button',
     class: 'btn btn-primary btn-sm',
     'aria-pressed': 'true',
+    'aria-label': `Quantize Deck ${deckId}`,
     onClick: () => engine.setQuantize(deckId, !engine.getDeckState(deckId).quantize),
   }, [icon('quantize', 14), 'Quantize']);
 
@@ -668,6 +715,7 @@ function createProDeckPanel(deckId) {
     type: 'button',
     class: 'btn btn-ghost btn-sm',
     'aria-pressed': 'false',
+    'aria-label': `Key lock Deck ${deckId}`,
     onClick: () => engine.setKeyLock(deckId, !engine.getDeckState(deckId).keyLock),
   }, [icon('music', 14), 'Key lock']);
 
@@ -675,6 +723,7 @@ function createProDeckPanel(deckId) {
     type: 'button',
     class: 'btn btn-ghost btn-sm',
     'aria-pressed': 'false',
+    'aria-label': `Lock Deck ${deckId}`,
     title: 'Prevent accidental track overwrite on this deck',
     onClick: () => {
       const cur = Boolean(appCtx.store.getState().decks[deckId]?.deckLock);
@@ -685,6 +734,7 @@ function createProDeckPanel(deckId) {
   const ejectBtn = h('button', {
     type: 'button',
     class: 'btn btn-ghost btn-sm',
+    'aria-label': `Eject Deck ${deckId}`,
     onClick: () => {
       if (appCtx.store.getState().decks[deckId]?.deckLock) {
         appCtx.toast(`Deck ${deckId} is locked. Unlock before ejecting.`, 'alert');
@@ -758,23 +808,24 @@ function createProDeckPanel(deckId) {
     h('div', { class: 'control-label' }, [h('span', null, 'Tempo'), tempoLabel]),
     tempoSlider,
     h('div', { class: 'row-actions' }, [
-      h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: () => engine.beatJump(deckId, -engine.getDeckState(deckId).beatJumpBeats) }, 'Jump -'),
+      h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': `Deck ${deckId} Jump -`, onClick: () => engine.beatJump(deckId, -engine.getDeckState(deckId).beatJumpBeats) }, 'Jump -'),
       jumpSizeSelect,
-      h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: () => engine.beatJump(deckId, engine.getDeckState(deckId).beatJumpBeats) }, 'Jump +'),
+      h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': `Deck ${deckId} Jump +`, onClick: () => engine.beatJump(deckId, engine.getDeckState(deckId).beatJumpBeats) }, 'Jump +'),
     ]),
     h('div', { class: 'row-actions' }, [
       h('button', {
         type: 'button',
         class: 'btn btn-secondary btn-sm',
+        'aria-label': `Deck ${deckId} Tap BPM`,
         onClick: () => {
           const bpm = engine.tapTempo(deckId);
           appCtx.actions.updateDeck(deckId, { bpm, effectiveBpm: bpm });
         },
       }, 'Tap BPM'),
-      h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: () => engine.flipBpmOctave(deckId, 0.5) }, '/2'),
-      h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: () => engine.flipBpmOctave(deckId, 2) }, 'x2'),
-      h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: () => engine.nudgeBeatgrid(deckId, -10) }, '-10ms'),
-      h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: () => engine.nudgeBeatgrid(deckId, 10) }, '+10ms'),
+      h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': `Deck ${deckId} halve BPM /2`, onClick: () => engine.flipBpmOctave(deckId, 0.5) }, '/2'),
+      h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': `Deck ${deckId} double BPM x2`, onClick: () => engine.flipBpmOctave(deckId, 2) }, 'x2'),
+      h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': `Deck ${deckId} beatgrid -10ms`, onClick: () => engine.nudgeBeatgrid(deckId, -10) }, '-10ms'),
+      h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': `Deck ${deckId} beatgrid +10ms`, onClick: () => engine.nudgeBeatgrid(deckId, 10) }, '+10ms'),
     ]),
   ]);
 
@@ -783,6 +834,7 @@ function createProDeckPanel(deckId) {
     type: 'button',
     class: 'btn btn-ghost btn-sm',
     'aria-pressed': 'false',
+    'aria-label': `Clear cue Deck ${deckId}`,
     onClick: () => {
       cueClearMode = !cueClearMode;
       cueClearBtn.setAttribute('aria-pressed', cueClearMode ? 'true' : 'false');
@@ -800,6 +852,8 @@ function createProDeckPanel(deckId) {
     const padBtn = h('button', {
       type: 'button',
       class: 'pad-btn',
+      'aria-pressed': 'false',
+      'aria-label': `Deck ${deckId} Cue ${i + 1}`,
       onClick: () => {
         if (cueClearMode) {
           engine.clearCue(deckId, i);
@@ -826,6 +880,8 @@ function createProDeckPanel(deckId) {
     const loopBtn = h('button', {
       type: 'button',
       class: 'pad-btn',
+      'aria-pressed': 'false',
+      'aria-label': `Deck ${deckId} loop ${lb.label} beats`,
       onClick: () => engine.toggleLoop(deckId, lb.value),
     }, lb.label);
     loopPads.push({ btn: loopBtn, beats: lb.value });
@@ -839,7 +895,11 @@ function createProDeckPanel(deckId) {
     'aria-label': `Deck ${deckId} momentary loop rolls`,
   });
   for (const rb of ROLL_BEATS) {
-    const rollBtn = h('button', { type: 'button', class: 'pad-btn' }, rb.label);
+    const rollBtn = h('button', {
+      type: 'button',
+      class: 'pad-btn',
+      'aria-label': `Deck ${deckId} momentary ${rb.label} beats`,
+    }, rb.label);
     const detach = attachMomentaryPad(rollBtn, {
       onPress: () => engine.startLoopRoll(deckId, rb.value),
       onRelease: () => engine.endLoopRoll(deckId),
@@ -858,7 +918,7 @@ function createProDeckPanel(deckId) {
     cueToolbar,
     h('div', { class: 'panel-card-head' }, [
       h('span', { class: 'control-label' }, 'Beat Loops & Momentary Loop Roll'),
-      h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: () => engine.clearLoop(deckId) }, 'Exit loop'),
+      h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': `Deck ${deckId} Exit loop`, onClick: () => engine.clearLoop(deckId) }, 'Exit loop'),
     ]),
     loopToolbar,
     rollToolbar,
@@ -881,6 +941,7 @@ function createProDeckPanel(deckId) {
     jogCanvas,
     jogCtrl,
     playBtn,
+    syncBtn,
     slipBtn,
     quantizeBtn,
     keyLockBtn,
@@ -919,10 +980,13 @@ function createProMixerColumn() {
       const killBtn = h('button', {
         type: 'button',
         class: 'btn btn-ghost btn-sm',
+        'aria-pressed': 'false',
+        'aria-label': `Deck ${id} ${label} EQ kill`,
         onClick: () => {
           const next = eqState[id][band] < 0.05 ? 1 : 0;
           eqState[id][band] = next;
           inp.value = String(next);
+          killBtn.setAttribute('aria-pressed', next === 0 ? 'true' : 'false');
           engine.setEQ(id, eqState[id].low, eqState[id].mid, eqState[id].high);
         },
       }, label);
@@ -932,7 +996,9 @@ function createProMixerColumn() {
       ]);
     };
 
+    const filterId = `mixer-filter-${id.toLowerCase()}`;
     const filterInp = h('input', {
+      id: filterId,
       type: 'range',
       class: 'range-touch',
       min: '-1',
@@ -940,13 +1006,19 @@ function createProMixerColumn() {
       step: '0.01',
       value: '0',
       'aria-label': `Deck ${id} filter`,
-      onInput: (ev) => engine.setFilter(id, Number(ev.target.value)),
+      'aria-valuetext': 'Clean tone',
+      onInput: (ev) => {
+        const v = Number(ev.target.value);
+        filterInp.setAttribute('aria-valuetext', v < -0.1 ? 'Bass cut' : v > 0.1 ? 'Bright sweep' : 'Clean tone');
+        engine.setFilter(id, v);
+      },
     });
 
     const pflBtn = h('button', {
       type: 'button',
       class: 'btn btn-secondary btn-sm',
       'aria-pressed': 'false',
+      'aria-label': `Headphone cue PFL ${id}`,
       onClick: () => engine.setPFL(id, !engine.getDeckState(id).pfl),
     }, `PFL ${id}`);
 
@@ -956,7 +1028,7 @@ function createProMixerColumn() {
       mkEqRange('mid', 'Mid'),
       mkEqRange('low', 'Low'),
       h('div', { class: 'control-pair' }, [
-        h('label', { class: 'control-label' }, 'Filter'),
+        h('label', { class: 'control-label', for: filterId }, 'Filter'),
         filterInp,
       ]),
     ]);
@@ -974,6 +1046,8 @@ function createProMixerColumn() {
   const stemTabA = h('button', {
     type: 'button',
     class: 'chip active',
+    'aria-pressed': 'true',
+    'aria-label': 'Deck A stems',
     onClick: () => {
       selectedStemDeck = 'A';
       syncStemSliders();
@@ -982,6 +1056,8 @@ function createProMixerColumn() {
   const stemTabB = h('button', {
     type: 'button',
     class: 'chip',
+    'aria-pressed': 'false',
+    'aria-label': 'Deck B stems',
     onClick: () => {
       selectedStemDeck = 'B';
       syncStemSliders();
@@ -1004,15 +1080,18 @@ function createProMixerColumn() {
       max: '1.5',
       step: '0.02',
       value: '1',
-      'aria-label': `Stem ${stem.label}`,
+      'aria-label': `Deck ${selectedStemDeck} stem ${stem.label}`,
+      'aria-valuetext': '100 percent',
       onInput: (ev) => {
         const v = Number(ev.target.value);
+        const pct = Math.round(v * 100);
         stemValues[selectedStemDeck][stem.key] = v;
-        valEl.textContent = `${Math.round(v * 100)}%`;
+        valEl.textContent = `${pct}%`;
+        inp.setAttribute('aria-valuetext', `${pct} percent`);
         engine.setStem(selectedStemDeck, stem.key, v);
       },
     });
-    stemSliders[stem.key] = { inp, valEl };
+    stemSliders[stem.key] = { inp, valEl, label: stem.label };
     stemsGrid.appendChild(h('div', { class: 'stem-row' }, [
       h('div', { class: 'stem-label-row' }, [h('span', null, stem.label), valEl]),
       inp,
@@ -1021,11 +1100,16 @@ function createProMixerColumn() {
 
   function syncStemSliders() {
     stemTabA.className = selectedStemDeck === 'A' ? 'chip active' : 'chip';
+    stemTabA.setAttribute('aria-pressed', selectedStemDeck === 'A' ? 'true' : 'false');
     stemTabB.className = selectedStemDeck === 'B' ? 'chip active' : 'chip';
+    stemTabB.setAttribute('aria-pressed', selectedStemDeck === 'B' ? 'true' : 'false');
     for (const key of Object.keys(stemSliders)) {
       const v = stemValues[selectedStemDeck][key];
+      const pct = Math.round(v * 100);
       stemSliders[key].inp.value = String(v);
-      stemSliders[key].valEl.textContent = `${Math.round(v * 100)}%`;
+      stemSliders[key].inp.setAttribute('aria-label', `Deck ${selectedStemDeck} stem ${stemSliders[key].label}`);
+      stemSliders[key].inp.setAttribute('aria-valuetext', `${pct} percent`);
+      stemSliders[key].valEl.textContent = `${pct}%`;
     }
   }
 
@@ -1068,6 +1152,7 @@ function createProMixerColumn() {
     faderB.el,
   ]);
 
+  const initProXf = appCtx.store.getState().crossfader ?? 0.5;
   const crossfaderInput = h('input', {
     type: 'range',
     class: 'crossfader range-touch',
@@ -1075,12 +1160,13 @@ function createProMixerColumn() {
     min: '0',
     max: '1',
     step: '0.005',
-    value: String(appCtx.store.getState().crossfader ?? 0.5),
+    value: String(initProXf),
     'aria-label': 'Crossfader A to B',
-    'aria-valuetext': 'Center blend',
+    'aria-valuetext': crossfaderValueText(initProXf),
     onInput: (ev) => {
       engine.cancelAutoFade();
       const v = Number(ev.target.value);
+      crossfaderInput.setAttribute('aria-valuetext', crossfaderValueText(v));
       engine.setCrossfader(v);
       appCtx.actions.setCrossfader(v);
     },
@@ -1104,16 +1190,19 @@ function createProMixerColumn() {
     fusionSelect,
   ]);
 
+  const initProMaster = appCtx.store.getState().masterVolume ?? 0.85;
   const masterSlider = h('input', {
     type: 'range',
     class: 'range-touch',
     min: '0',
     max: '1.2',
     step: '0.01',
-    value: String(appCtx.store.getState().masterVolume ?? 0.85),
+    value: String(initProMaster),
     'aria-label': 'Master output volume',
+    'aria-valuetext': `${Math.round(initProMaster * 100)} percent`,
     onInput: (ev) => {
       const v = Number(ev.target.value);
+      masterSlider.setAttribute('aria-valuetext', `${Math.round(v * 100)} percent`);
       engine.setMasterGain(v);
       appCtx.actions.setMasterVolume(v);
     },
@@ -1124,9 +1213,11 @@ function createProMixerColumn() {
   const lufsTargetBtn = h('button', {
     type: 'button',
     class: 'btn btn-ghost btn-sm',
+    'aria-pressed': appCtx.store.getState().autoGainTargetLufs === -9 ? 'true' : 'false',
     onClick: () => {
       const cur = appCtx.store.getState().autoGainTargetLufs;
       const next = cur === -14 ? -9 : -14;
+      lufsTargetBtn.setAttribute('aria-pressed', next === -9 ? 'true' : 'false');
       engine.setAutoGainTargetLufs(next);
       appCtx.actions.setAutoGainTargetLufs(next);
     },
@@ -1158,8 +1249,8 @@ function createProMixerColumn() {
 
 function buildWaveformLane(mode) {
   const engine = appCtx.engine;
-  const waveCanvasA = h('canvas', { class: 'waveform-canvas', 'aria-label': 'Deck A scrolling waveform' });
-  const overCanvasA = h('canvas', { class: 'waveform-overview', 'aria-label': 'Deck A full-track overview' });
+  const waveCanvasA = h('canvas', { class: 'waveform-canvas', role: 'img', 'aria-label': 'Deck A scrolling waveform' });
+  const overCanvasA = h('canvas', { class: 'waveform-overview', role: 'img', 'aria-label': 'Deck A full-track overview' });
   const waveCtrlA = new WaveformView(waveCanvasA, {
     deckId: 'A',
     windowSec: appCtx.store.getState().waveZoomSec || 8,
@@ -1184,8 +1275,8 @@ function buildWaveformLane(mode) {
     onSeek: (sec) => engine.seek('A', sec),
   });
 
-  const waveCanvasB = h('canvas', { class: 'waveform-canvas', 'aria-label': 'Deck B scrolling waveform' });
-  const overCanvasB = h('canvas', { class: 'waveform-overview', 'aria-label': 'Deck B full-track overview' });
+  const waveCanvasB = h('canvas', { class: 'waveform-canvas', role: 'img', 'aria-label': 'Deck B scrolling waveform' });
+  const overCanvasB = h('canvas', { class: 'waveform-overview', role: 'img', 'aria-label': 'Deck B full-track overview' });
   const waveCtrlB = new WaveformView(waveCanvasB, {
     deckId: 'B',
     windowSec: appCtx.store.getState().waveZoomSec || 8,
@@ -1219,21 +1310,26 @@ function buildWaveformLane(mode) {
   const phaseFill = h('div', { class: 'phase-meter-fill scale-10' });
   const camelotMatchBadge = h('span', { class: 'badge' }, 'Harmonic link: load A & B');
 
-  const zoomBtns = [4, 8, 16].map((sec) =>
-    h('button', {
+  const zoomBtns = [4, 8, 16].map((sec) => {
+    const active = (appCtx.store.getState().waveZoomSec || 8) === sec;
+    return h('button', {
       type: 'button',
-      class: (appCtx.store.getState().waveZoomSec || 8) === sec ? 'chip active' : 'chip',
+      class: active ? 'chip active' : 'chip',
+      'aria-pressed': active ? 'true' : 'false',
+      'aria-label': `Waveform zoom ${sec}s`,
       dataset: { zoomSec: String(sec) },
       onClick: () => {
         appCtx.actions.setWaveZoomSec(sec);
         waveCtrlA.setWindowSec(sec);
         waveCtrlB.setWindowSec(sec);
         for (const b of zoomBtns) {
-          b.className = Number(b.dataset.zoomSec) === sec ? 'chip active' : 'chip';
+          const isAct = Number(b.dataset.zoomSec) === sec;
+          b.className = isAct ? 'chip active' : 'chip';
+          b.setAttribute('aria-pressed', isAct ? 'true' : 'false');
         }
       },
-    }, `${sec}s`),
-  );
+    }, `${sec}s`);
+  });
 
   const waveLane = h('div', { class: 'waveform-lane', 'aria-label': 'Dual RGB beatgrid waveforms' }, [
     h('div', { class: 'waveform-lane-head' }, [
@@ -1246,8 +1342,8 @@ function buildWaveformLane(mode) {
       h('div', { class: 'row-actions' }, [
         waveTimeA,
         mode === 'pro' ? h('div', { class: 'waveform-nudge-group' }, [
-          h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: () => engine.nudgeBeatgrid('A', -10) }, '-10ms'),
-          h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: () => engine.nudgeBeatgrid('A', 10) }, '+10ms'),
+          h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': 'Deck A beatgrid -10ms', onClick: () => engine.nudgeBeatgrid('A', -10) }, '-10ms'),
+          h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': 'Deck A beatgrid +10ms', onClick: () => engine.nudgeBeatgrid('A', 10) }, '+10ms'),
         ]) : null,
       ]),
     ]),
@@ -1263,8 +1359,8 @@ function buildWaveformLane(mode) {
       h('div', { class: 'row-actions' }, [
         waveTimeB,
         mode === 'pro' ? h('div', { class: 'waveform-nudge-group' }, [
-          h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: () => engine.nudgeBeatgrid('B', -10) }, '-10ms'),
-          h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: () => engine.nudgeBeatgrid('B', 10) }, '+10ms'),
+          h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': 'Deck B beatgrid -10ms', onClick: () => engine.nudgeBeatgrid('B', -10) }, '-10ms'),
+          h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': 'Deck B beatgrid +10ms', onClick: () => engine.nudgeBeatgrid('B', 10) }, '+10ms'),
         ]) : null,
       ]),
     ]),
@@ -1292,12 +1388,15 @@ function buildBottomMixDock() {
   const dockFadeA = h('button', {
     type: 'button',
     class: 'btn btn-primary btn-sm',
+    'aria-pressed': 'false',
+    'aria-label': 'Fade A (4 seconds)',
     onClick: () => triggerAutoFade('A'),
   }, [icon('arrowLeft', 14), 'Fade A']);
 
   const dockFusionBtn = h('button', {
     type: 'button',
     class: 'btn btn-secondary btn-sm',
+    'aria-label': 'Crossfader fusion mode Smooth',
     onClick: () => {
       const cur = appCtx.store.getState().crossfaderMode || 'smooth';
       const idx = FUSION_MODES.findIndex((m) => m.id === cur);
@@ -1310,9 +1409,12 @@ function buildBottomMixDock() {
   const dockFadeB = h('button', {
     type: 'button',
     class: 'btn btn-primary btn-sm',
+    'aria-pressed': 'false',
+    'aria-label': 'Fade B (4 seconds)',
     onClick: () => triggerAutoFade('B'),
   }, ['Fade B', icon('arrowRight', 14)]);
 
+  const initDockXf = appCtx.store.getState().crossfader ?? 0.5;
   const dockCrossfader = h('input', {
     type: 'range',
     class: 'crossfader range-touch',
@@ -1320,13 +1422,14 @@ function buildBottomMixDock() {
     min: '0',
     max: '1',
     step: '0.005',
-    value: String(appCtx.store.getState().crossfader ?? 0.5),
+    value: String(initDockXf),
     'aria-label': 'Mobile bottom crossfader',
-    'aria-valuetext': 'Center blend',
+    'aria-valuetext': crossfaderValueText(initDockXf),
     onInput: (ev) => {
       engine.cancelAutoFade();
       appCtx.actions.setAutoFadeActive(null);
       const v = Number(ev.target.value);
+      dockCrossfader.setAttribute('aria-valuetext', crossfaderValueText(v));
       engine.setCrossfader(v);
       appCtx.actions.setCrossfader(v);
     },
@@ -1566,6 +1669,7 @@ function buildConsoleScaffold() {
 }
 
 function updatePartyDeckView(deckRefs, stateDeck, engDeck) {
+  const deckId = deckRefs.panel?.classList.contains('deck-b') ? 'B' : 'A';
   deckRefs.titleEl.textContent = stateDeck.title || engDeck.track?.title || 'No track loaded';
   deckRefs.artistEl.textContent = stateDeck.artist || engDeck.track?.artist || 'Tap Load to pick streaming or local music';
   updateSourceBadge(deckRefs.reasonBadge, stateDeck, engDeck);
@@ -1575,11 +1679,16 @@ function updatePartyDeckView(deckRefs, stateDeck, engDeck) {
   deckRefs.emptyCtaRow.classList.toggle('hidden', Boolean(engDeck.track || stateDeck.track));
 
   deckRefs.playBtn.setAttribute('aria-pressed', engDeck.playing ? 'true' : 'false');
+  deckRefs.playBtn.setAttribute('aria-label', `${engDeck.playing ? 'Pause' : 'Play'} Deck ${deckId}`);
   clear(deckRefs.playBtn);
   mount(deckRefs.playBtn, [icon(engDeck.playing ? 'pause' : 'play', 16), engDeck.playing ? 'Pause' : 'Play']);
+  if (deckRefs.syncBtn) {
+    deckRefs.syncBtn.setAttribute('aria-pressed', stateDeck.sync ? 'true' : 'false');
+  }
 }
 
 function updateProDeckView(deckRefs, stateDeck, engDeck) {
+  const deckId = deckRefs.panel?.classList.contains('deck-b') ? 'B' : 'A';
   deckRefs.titleEl.textContent = stateDeck.title || engDeck.track?.title || 'No track loaded';
   deckRefs.artistEl.textContent = stateDeck.artist || engDeck.track?.artist || 'Load Streaming, Media Server, or Local Crate';
 
@@ -1597,8 +1706,12 @@ function updateProDeckView(deckRefs, stateDeck, engDeck) {
   deckRefs.trimBadge.textContent = `Trim: ${trimSign}${(engDeck.effectiveTrimDb || 0).toFixed(1)} dB`;
 
   deckRefs.playBtn.setAttribute('aria-pressed', engDeck.playing ? 'true' : 'false');
+  deckRefs.playBtn.setAttribute('aria-label', `${engDeck.playing ? 'Pause' : 'Play'} Deck ${deckId}`);
   clear(deckRefs.playBtn);
   mount(deckRefs.playBtn, [icon(engDeck.playing ? 'pause' : 'play', 16), engDeck.playing ? 'Pause' : 'Play']);
+  if (deckRefs.syncBtn) {
+    deckRefs.syncBtn.setAttribute('aria-pressed', stateDeck.sync ? 'true' : 'false');
+  }
 
   deckRefs.slipBtn.setAttribute('aria-pressed', engDeck.slipActive ? 'true' : 'false');
   deckRefs.slipBtn.className = engDeck.slipActive ? 'btn btn-primary btn-sm' : 'btn btn-ghost btn-sm';
@@ -1611,6 +1724,7 @@ function updateProDeckView(deckRefs, stateDeck, engDeck) {
 
   const locked = Boolean(stateDeck.deckLock);
   deckRefs.lockBtn.setAttribute('aria-pressed', locked ? 'true' : 'false');
+  deckRefs.lockBtn.setAttribute('aria-label', `${locked ? 'Locked' : 'Lock'} Deck ${deckId}`);
   deckRefs.lockBtn.className = locked ? 'btn btn-primary btn-sm' : 'btn btn-ghost btn-sm';
   clear(deckRefs.lockBtn);
   mount(deckRefs.lockBtn, [icon(locked ? 'lock' : 'unlock', 14), locked ? 'Locked' : 'Lock']);
@@ -1623,13 +1737,17 @@ function updateProDeckView(deckRefs, stateDeck, engDeck) {
 
   for (let i = 0; i < 8; i += 1) {
     const hasCue = engDeck.cues[i] !== null && engDeck.cues[i] !== undefined;
+    const cueLabel = hasCue ? `${i + 1} (${formatTime(engDeck.cues[i])})` : `Cue ${i + 1}`;
     deckRefs.cuePads[i].classList.toggle('active', hasCue);
-    deckRefs.cuePads[i].textContent = hasCue ? `${i + 1} (${formatTime(engDeck.cues[i])})` : `Cue ${i + 1}`;
+    deckRefs.cuePads[i].setAttribute('aria-pressed', hasCue ? 'true' : 'false');
+    deckRefs.cuePads[i].setAttribute('aria-label', `Deck ${deckId} ${cueLabel}`);
+    deckRefs.cuePads[i].textContent = cueLabel;
   }
 
   for (const lp of deckRefs.loopPads) {
     const active = Boolean(engDeck.loop.active && Math.abs(engDeck.loop.beats - lp.beats) < 0.001);
     lp.btn.classList.toggle('active', active);
+    lp.btn.setAttribute('aria-pressed', active ? 'true' : 'false');
   }
 }
 
@@ -1738,7 +1856,9 @@ function updateFromStore() {
     }
     if (consoleRefs.mixer.fadeToABtn) {
       consoleRefs.mixer.fadeToABtn.classList.toggle('btn-output-active', st.autoFadeActive === 'A');
+      consoleRefs.mixer.fadeToABtn.setAttribute('aria-pressed', st.autoFadeActive === 'A' ? 'true' : 'false');
       consoleRefs.mixer.fadeToBBtn.classList.toggle('btn-output-active', st.autoFadeActive === 'B');
+      consoleRefs.mixer.fadeToBBtn.setAttribute('aria-pressed', st.autoFadeActive === 'B' ? 'true' : 'false');
     }
   }
 
@@ -1747,7 +1867,9 @@ function updateFromStore() {
   consoleRefs.waveCtrlB.setWindowSec(zoomSec);
   if (Array.isArray(consoleRefs.zoomBtns)) {
     for (const b of consoleRefs.zoomBtns) {
-      b.className = Number(b.dataset.zoomSec) === zoomSec ? 'chip active' : 'chip';
+      const isAct = Number(b.dataset.zoomSec) === zoomSec;
+      b.className = isAct ? 'chip active' : 'chip';
+      b.setAttribute('aria-pressed', isAct ? 'true' : 'false');
     }
   }
 
@@ -1765,19 +1887,28 @@ function updateFromStore() {
     consoleRefs.camelotMatchBadge.className = 'badge';
   }
 
+  const xfVal = st.crossfader ?? 0.5;
+  const xfText = crossfaderValueText(xfVal);
   if (document.activeElement !== consoleRefs.mixer.crossfaderInput) {
-    consoleRefs.mixer.crossfaderInput.value = String(st.crossfader ?? 0.5);
+    consoleRefs.mixer.crossfaderInput.value = String(xfVal);
+    consoleRefs.mixer.crossfaderInput.setAttribute('aria-valuetext', xfText);
   }
   if (document.activeElement !== consoleRefs.dockCrossfader) {
-    consoleRefs.dockCrossfader.value = String(st.crossfader ?? 0.5);
+    consoleRefs.dockCrossfader.value = String(xfVal);
+    consoleRefs.dockCrossfader.setAttribute('aria-valuetext', xfText);
   }
+  const mVal = st.masterVolume ?? 0.85;
   if (document.activeElement !== consoleRefs.mixer.masterSlider) {
-    consoleRefs.mixer.masterSlider.value = String(st.masterVolume ?? 0.85);
+    consoleRefs.mixer.masterSlider.value = String(mVal);
+    consoleRefs.mixer.masterSlider.setAttribute('aria-valuetext', `${Math.round(mVal * 100)} percent`);
   }
   const fusionLabel = FUSION_MODES.find((m) => m.id === st.crossfaderMode)?.label || 'Smooth';
   consoleRefs.dockFusionBtn.textContent = fusionLabel;
+  consoleRefs.dockFusionBtn.setAttribute('aria-label', `Crossfader fusion mode ${fusionLabel}`);
   consoleRefs.dockFadeA.classList.toggle('btn-output-active', st.autoFadeActive === 'A');
+  consoleRefs.dockFadeA.setAttribute('aria-pressed', st.autoFadeActive === 'A' ? 'true' : 'false');
   consoleRefs.dockFadeB.classList.toggle('btn-output-active', st.autoFadeActive === 'B');
+  consoleRefs.dockFadeB.setAttribute('aria-pressed', st.autoFadeActive === 'B' ? 'true' : 'false');
   if (consoleRefs.mixer.fusionSelect.value !== (st.crossfaderMode || 'smooth')) {
     consoleRefs.mixer.fusionSelect.value = st.crossfaderMode || 'smooth';
   }

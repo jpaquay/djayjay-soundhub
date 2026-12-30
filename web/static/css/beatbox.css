@@ -124,6 +124,7 @@
 
 .beatbox-seq-label {
   min-height: 44px;
+  min-width: 44px;
   padding: 0 8px;
   border-radius: var(--r-sm);
   border: 1px solid var(--border-subtle);
@@ -277,13 +278,25 @@
   }
 
   .beatbox-seq-cells {
-    grid-template-columns: repeat(8, minmax(0, 1fr));
+    grid-template-columns: repeat(8, minmax(44px, 1fr));
     gap: 6px;
+  }
+
+  .beatbox-step {
+    min-width: 44px;
+    min-height: 44px;
   }
 
   .tour-card {
     left: 12px;
     right: 12px;
     width: auto;
+  }
+}
+
+@media (max-width: 540px) {
+  .beatbox-seq-cells {
+    grid-template-columns: repeat(4, minmax(44px, 1fr));
+    gap: 6px;
   }
 }

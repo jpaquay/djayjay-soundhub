@@ -66,11 +66,13 @@ export function initBeatboxView(container, appCtx) {
   const bankABtn = h('button', {
     type: 'button',
     class: bb.bank === 0 ? 'chip active' : 'chip',
+    'aria-pressed': bb.bank === 0 ? 'true' : 'false',
     onClick: () => bb.setBank(0),
   }, 'Bank A (Kit)');
   const bankBBtn = h('button', {
     type: 'button',
     class: bb.bank === 1 ? 'chip active' : 'chip',
+    'aria-pressed': bb.bank === 1 ? 'true' : 'false',
     onClick: () => bb.setBank(1),
   }, 'Bank B (Custom)');
 
@@ -102,17 +104,25 @@ export function initBeatboxView(container, appCtx) {
             ? 'Crate'
             : 'Synth';
 
+      const triggerPad = () => {
+        bb.selectPad(slot);
+        bb.trigger(slot, 0.92);
+        btn.classList.add('hit');
+        setTimeout(() => btn.classList.remove('hit'), 130);
+      };
       const btn = h('button', {
         type: 'button',
         class: `beatbox-pad${isSelected ? ' selected' : ''}${isRec ? ' recording' : ''}${pad.activeSource ? ' looping' : ''}`,
         dataset: { slot: String(slot), lane: String(localIdx) },
+        'aria-label': `${pad.name} (${srcLabel} pad)`,
         'aria-pressed': isSelected ? 'true' : 'false',
         onPointerdown: (ev) => {
           ev.preventDefault();
-          bb.selectPad(slot);
-          bb.trigger(slot, 0.92);
-          btn.classList.add('hit');
-          setTimeout(() => btn.classList.remove('hit'), 130);
+          triggerPad();
+        },
+        onClick: (ev) => {
+          // Handle keyboard Enter/Space activations without double-firing on pointer clicks.
+          if (ev.detail === 0) triggerPad();
         },
       }, [
         h('div', { class: 'beatbox-pad-head' }, [
@@ -134,7 +144,8 @@ export function initBeatboxView(container, appCtx) {
   const micBtn = h('button', {
     type: 'button',
     class: 'btn btn-danger btn-sm',
-    'aria-label': 'Hold to record microphone into selected pad',
+    'aria-pressed': 'false',
+    'aria-label': 'Hold to Record Mic into selected pad',
     onPointerdown: async (ev) => {
       ev.preventDefault();
       if (recHolding) return;
@@ -357,7 +368,9 @@ export function initBeatboxView(container, appCtx) {
     syncDeckBtn.setAttribute('aria-pressed', bb.syncToDeck ? 'true' : 'false');
 
     bankABtn.className = bb.bank === 0 ? 'chip active' : 'chip';
+    bankABtn.setAttribute('aria-pressed', bb.bank === 0 ? 'true' : 'false');
     bankBBtn.className = bb.bank === 1 ? 'chip active' : 'chip';
+    bankBBtn.setAttribute('aria-pressed', bb.bank === 1 ? 'true' : 'false');
     if (presetSelect.value !== bb.presetName && PRESETS.some((p) => p.id === bb.presetName)) {
       presetSelect.value = bb.presetName;
     }
@@ -366,10 +379,15 @@ export function initBeatboxView(container, appCtx) {
     selectedTitle.textContent = `Pad Studio: ${pad.name}`;
     loopToggleBtn.setAttribute('aria-pressed', pad.loop ? 'true' : 'false');
     loopToggleBtn.className = pad.loop ? 'btn btn-primary btn-sm' : 'btn btn-ghost btn-sm';
-    pitchSlider.value = String(pad.pitchSemitones || 0);
-    pitchLabel.textContent = `${pad.pitchSemitones > 0 ? '+' : ''}${pad.pitchSemitones || 0} st`;
-    gainSlider.value = String(pad.gain || 0.9);
-    gainLabel.textContent = `${Math.round((pad.gain || 0.9) * 100)}%`;
+    const pitchVal = pad.pitchSemitones || 0;
+    pitchSlider.value = String(pitchVal);
+    pitchLabel.textContent = `${pitchVal > 0 ? '+' : ''}${pitchVal} st`;
+    pitchSlider.setAttribute('aria-valuetext', `${pitchVal} semitones`);
+    const gainVal = pad.gain || 0.9;
+    const gainPct = Math.round(gainVal * 100);
+    gainSlider.value = String(gainVal);
+    gainLabel.textContent = `${gainPct}%`;
+    gainSlider.setAttribute('aria-valuetext', `${gainPct} percent`);
 
     buildPadGrid();
     buildSequencerGrid();
