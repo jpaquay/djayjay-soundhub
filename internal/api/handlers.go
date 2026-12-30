@@ -300,7 +300,7 @@ func (s *Server) handleAudio(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = fmt.Sprintf("%d.%s", track.ID, obj.Ext)
 	}
-	http.ServeContent(w, r, name, obj.ModTime, rc)
+	stream.ServeMediaContent(w, r, name, obj.ModTime, rc)
 }
 
 func (s *Server) handleArt(w http.ResponseWriter, r *http.Request) {

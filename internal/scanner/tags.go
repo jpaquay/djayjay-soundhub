@@ -298,7 +298,7 @@ func parseID3v2At(r io.ReadSeeker, offset int64, fileSize int64, meta *TagMetada
 			}
 		} else if ver == 3 {
 			extSize = int(binary.BigEndian.Uint32(buf[:4]))
-			if extSize >= 0 && 4+extSize <= len(buf) {
+			if extSize >= 0 && extSize <= len(buf)-4 {
 				pos = 4 + extSize
 			}
 		}
@@ -428,12 +428,17 @@ func parseID3Picture(ver byte, payload []byte) ([]byte, string) {
 
 	// Skip description (NUL-terminated according to encoding).
 	if enc == 1 || enc == 2 {
+		descFound := false
 		for idx+1 < len(payload) {
 			if payload[idx] == 0 && payload[idx+1] == 0 {
 				idx += 2
+				descFound = true
 				break
 			}
 			idx += 2
+		}
+		if !descFound {
+			return nil, ""
 		}
 	} else {
 		end := bytes.IndexByte(payload[idx:], 0)
@@ -756,7 +761,7 @@ func walkMP4Boxes(r io.ReadSeeker, start, end int64, depth int, meta *TagMetadat
 		case "moov", "udta", "trak", "mdia", "minf", "stbl", "ilst":
 			walkMP4Boxes(r, payloadStart, payloadEnd, depth+1, meta)
 		case "meta":
-			if payloadLen >= 4 {
+			if payloadLen >= 8 {
 				// FullBox has 4-byte version/flags; probe whether children start at +4 or +0.
 				var probe [8]byte
 				if _, err := r.Seek(payloadStart, io.SeekStart); err == nil {
@@ -797,13 +802,13 @@ func parseMP4Mvhd(r io.ReadSeeker, start, length int64, meta *TagMetadata) {
 		timescale := binary.BigEndian.Uint32(buf[12:16])
 		duration := binary.BigEndian.Uint32(buf[16:20])
 		if timescale > 0 && duration > 0 {
-			meta.DurationMs = int((uint64(duration) * 1000) / uint64(timescale))
+			meta.DurationMs = safeDurationMs(uint64(duration), uint64(timescale))
 		}
 	} else if ver == 1 && len(buf) >= 32 {
 		timescale := binary.BigEndian.Uint32(buf[20:24])
 		duration := binary.BigEndian.Uint64(buf[24:32])
 		if timescale > 0 && duration > 0 {
-			meta.DurationMs = int((duration * 1000) / uint64(timescale))
+			meta.DurationMs = safeDurationMs(duration, uint64(timescale))
 		}
 	}
 }
@@ -1265,8 +1270,8 @@ func parseOGG(r io.ReadSeeker, fileSize int64, meta *TagMetadata) {
 			}
 		}
 		if rate > 0 {
-			durMs := (maxGranule * 1000) / uint64(rate)
-			meta.DurationMs = int(durMs)
+			durMs := safeDurationMs(maxGranule, uint64(rate))
+			meta.DurationMs = durMs
 			if durMs > 0 && meta.BitrateKbps == 0 {
 				meta.BitrateKbps = int((fileSize * 8) / int64(durMs))
 			}
@@ -1292,7 +1297,7 @@ func parseWAV(r io.ReadSeeker, fileSize int64, meta *TagMetadata) {
 	}
 
 	var byteRate uint32
-	var dataSize uint32
+	var dataSize uint64
 	pos := int64(12)
 	for iter := 0; iter < maxBoxIterations && pos+8 <= fileSize; iter++ {
 		if _, err := r.Seek(pos, io.SeekStart); err != nil {
@@ -1322,7 +1327,7 @@ func parseWAV(r io.ReadSeeker, fileSize int64, meta *TagMetadata) {
 				}
 			}
 		case "data":
-			dataSize = uint32(ckSize)
+			dataSize = uint64(ckSize)
 		case "LIST":
 			if ckSize >= 4 && ckSize <= maxFrameBytes {
 				listBuf := make([]byte, ckSize)
@@ -1339,7 +1344,7 @@ func parseWAV(r io.ReadSeeker, fileSize int64, meta *TagMetadata) {
 	}
 
 	if byteRate > 0 && dataSize > 0 {
-		meta.DurationMs = int((uint64(dataSize) * 1000) / uint64(byteRate))
+		meta.DurationMs = safeDurationMs(dataSize, uint64(byteRate))
 	}
 }
 
@@ -1517,7 +1522,7 @@ func parseWMA(r io.ReadSeeker, fileSize int64, meta *TagMetadata) {
 	}
 	hdrSize := binary.LittleEndian.Uint64(top[16:24])
 	numObjs := binary.LittleEndian.Uint32(top[24:28])
-	if hdrSize < 30 || int64(hdrSize) > fileSize || numObjs > 1024 {
+	if fileSize < 0 || hdrSize < 30 || hdrSize > uint64(fileSize) || numObjs > 1024 {
 		return
 	}
 	pos := int64(30)
@@ -1530,7 +1535,7 @@ func parseWMA(r io.ReadSeeker, fileSize int64, meta *TagMetadata) {
 			break
 		}
 		objSize := binary.LittleEndian.Uint64(oh[16:24])
-		if objSize < 24 || pos+int64(objSize) > int64(hdrSize) {
+		if objSize < 24 || objSize > math.MaxInt64 || objSize > hdrSize || int64(objSize) > int64(hdrSize)-pos {
 			break
 		}
 		bodyLen := int64(objSize) - 24
@@ -1541,8 +1546,12 @@ func parseWMA(r io.ReadSeeker, fileSize int64, meta *TagMetadata) {
 					playDur100ns := binary.LittleEndian.Uint64(b[40:48])
 					prerollMs := binary.LittleEndian.Uint64(b[56:64])
 					maxBr := binary.LittleEndian.Uint32(b[76:80])
-					if playDur100ns > prerollMs*10000 {
-						meta.DurationMs = int((playDur100ns / 10000) - prerollMs)
+					if prerollMs <= math.MaxUint64/10000 && playDur100ns > prerollMs*10000 {
+						durMs := (playDur100ns / 10000) - prerollMs
+						if durMs > math.MaxInt32 {
+							durMs = 0
+						}
+						meta.DurationMs = int(durMs)
 					}
 					if maxBr > 0 {
 						meta.BitrateKbps = int(maxBr / 1000)
@@ -1616,4 +1625,22 @@ func min64(a, b int64) int64 {
 		return a
 	}
 	return b
+}
+
+// safeDurationMs converts units/rate to milliseconds without uint64 multiplication overflow
+// or negative int truncation (caps unrealistic corrupt values to 0).
+func safeDurationMs(units, rate uint64) int {
+	if rate == 0 || units == 0 {
+		return 0
+	}
+	q := units / rate
+	r := units % rate
+	if q > math.MaxInt32/1000 {
+		return 0
+	}
+	ms := q*1000 + (r*1000)/rate
+	if ms > math.MaxInt32 {
+		return 0
+	}
+	return int(ms)
 }

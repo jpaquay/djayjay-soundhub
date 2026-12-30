@@ -9,6 +9,7 @@ import (
 
 	"github.com/jpaquay/djayjay-soundhub/internal/security"
 	"github.com/jpaquay/djayjay-soundhub/internal/sources"
+	"github.com/jpaquay/djayjay-soundhub/internal/stream"
 )
 
 func (s *Server) handleSourcesCapabilities(w http.ResponseWriter, r *http.Request) {
@@ -81,8 +82,12 @@ func (s *Server) handleAudiusPlaylistTracks(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleAudiusStream(w http.ResponseWriter, r *http.Request) {
+	rangeHdr, ok := validatedProxyRange(w, r)
+	if !ok {
+		return
+	}
 	id := strings.TrimSpace(r.PathValue("id"))
-	resp, err := s.sources.Audius.OpenStream(r.Context(), id, r.Header.Get("Range"))
+	resp, err := s.sources.Audius.OpenStream(r.Context(), id, rangeHdr)
 	if err != nil {
 		writeSourceError(w, err)
 		return
@@ -107,8 +112,12 @@ func (s *Server) handleSpotifyResolve(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePreviewStream(w http.ResponseWriter, r *http.Request) {
+	rangeHdr, ok := validatedProxyRange(w, r)
+	if !ok {
+		return
+	}
 	tok := strings.TrimSpace(r.PathValue("token"))
-	resp, err := s.sources.Spotify.OpenPreviewStream(r.Context(), tok, r.Header.Get("Range"))
+	resp, err := s.sources.Spotify.OpenPreviewStream(r.Context(), tok, rangeHdr)
 	if err != nil {
 		writeSourceError(w, err)
 		return
@@ -222,8 +231,12 @@ func (s *Server) handleSubsonicStream(w http.ResponseWriter, r *http.Request) {
 	if !s.requirePersonalMediaServerEnabled(w) {
 		return
 	}
+	rangeHdr, ok := validatedProxyRange(w, r)
+	if !ok {
+		return
+	}
 	id := strings.TrimSpace(r.PathValue("id"))
-	resp, err := s.sources.Subsonic.OpenStream(r.Context(), id, r.Header.Get("Range"))
+	resp, err := s.sources.Subsonic.OpenStream(r.Context(), id, rangeHdr)
 	if err != nil {
 		writeSourceError(w, err)
 		return
@@ -269,14 +282,34 @@ func (s *Server) handleDLNAStream(w http.ResponseWriter, r *http.Request) {
 		security.WriteJSONError(w, http.StatusForbidden, "LAN discovery disabled in cloud mode")
 		return
 	}
+	rangeHdr, ok := validatedProxyRange(w, r)
+	if !ok {
+		return
+	}
 	tok := strings.TrimSpace(r.PathValue("token"))
-	resp, err := s.sources.Discovery.OpenDLNAStream(r.Context(), tok, r.Header.Get("Range"))
+	resp, err := s.sources.Discovery.OpenDLNAStream(r.Context(), tok, rangeHdr)
 	if err != nil {
 		writeSourceError(w, err)
 		return
 	}
 	defer resp.Body.Close()
 	proxyMediaStream(w, r, resp)
+}
+
+func validatedProxyRange(w http.ResponseWriter, r *http.Request) (string, bool) {
+	raw := r.Header.Get("Range")
+	if raw == "" {
+		return "", true
+	}
+	_, _, hasRange, err := stream.ParseSingleByteRange(raw, -1)
+	if err != nil {
+		stream.WriteRangeNotSatisfiable(w, r, -1)
+		return "", false
+	}
+	if !hasRange {
+		return "", true
+	}
+	return strings.TrimSpace(raw), true
 }
 
 func proxyMediaStream(w http.ResponseWriter, r *http.Request, resp *http.Response) {
@@ -290,7 +323,8 @@ func proxyMediaStream(w http.ResponseWriter, r *http.Request, resp *http.Respons
 	if r.Method == http.MethodHead {
 		return
 	}
-	_, _ = io.Copy(w, resp.Body)
+	var buf [32 * 1024]byte
+	_, _ = io.CopyBuffer(w, resp.Body, buf[:])
 }
 
 func writeSourceError(w http.ResponseWriter, err error) {

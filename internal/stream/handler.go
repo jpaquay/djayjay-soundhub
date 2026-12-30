@@ -17,7 +17,7 @@ import (
 type TrackLookupFn func(ctx context.Context, id string) (*catalog.Track, error)
 
 // NewStreamOnlyHandler returns an isolated HTTP handler serving ONLY:
-//   - GET|HEAD /stream/track/{token}/{id}.{ext} (206 Range via http.ServeContent)
+//   - GET|HEAD /stream/track/{token}/{id}.{ext} (hardened 206 Range via ServeMediaContent)
 //   - GET|HEAD /stream/live/{token}.mp3 (chunked MP3 ICY stream)
 //
 // Every other path (/, /api/*, /healthz, etc.) returns JSON 404.
@@ -162,7 +162,7 @@ func (h *streamOnlyHandler) serveTrack(w http.ResponseWriter, r *http.Request, t
 	if name == "" {
 		name = trackID + "." + ext
 	}
-	http.ServeContent(w, r, name, obj.ModTime, rc)
+	ServeMediaContent(w, r, name, obj.ModTime, rc)
 }
 
 func (h *streamOnlyHandler) serveLive(w http.ResponseWriter, r *http.Request, token string) {

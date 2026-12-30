@@ -465,6 +465,8 @@ func FuzzRedactTokens(f *testing.F) {
 	f.Add("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig")
 	f.Add("https://example.com/stream/track/mysecrettok/123.mp3?token=abc")
 	f.Add("https://example.com/stream/live/livetok.mp3")
+	f.Add("Bearer [REDACTED] /stream/track/[REDACTED]/1.mp3 /stream/live/[REDACTED].mp3?token=[REDACTED_JWT]")
+	f.Add("?access_token=abc&refresh_token=def&x-goog-signature=ghi#frag")
 	f.Fuzz(func(t *testing.T, s string) {
 		once := RedactTokens(s)
 		twice := RedactTokens(once)
@@ -481,6 +483,9 @@ func FuzzSafeRelPath(f *testing.F) {
 	f.Add("a\\b")
 	f.Add("-flag")
 	f.Add("a\x00b")
+	f.Add("a/b/../../c")
+	f.Add("C:Windows/System32")
+	f.Add("artist/track/")
 	f.Fuzz(func(t *testing.T, p string) {
 		clean, err := SafeRelPath(p)
 		if err != nil {

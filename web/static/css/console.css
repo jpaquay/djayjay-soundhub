@@ -66,7 +66,8 @@
 }
 
 .mode-tab-btn {
-  min-height: 36px;
+  min-height: 44px;
+  min-width: 44px;
   padding: 0 12px;
   border: 1px solid transparent;
   border-radius: var(--r-pill);
@@ -297,6 +298,7 @@
 
 .btn-sm {
   min-height: var(--tap-min);
+  min-width: var(--tap-min);
   padding: 0 10px;
   font-size: var(--fs-sm);
 }
@@ -393,7 +395,8 @@
 }
 
 .density-btn {
-  min-height: 40px;
+  min-height: 44px;
+  min-width: 44px;
   padding: 0 12px;
   border: 0;
   border-radius: var(--r-pill);
@@ -688,6 +691,7 @@
 
 .pad-btn {
   min-height: var(--tap-min);
+  min-width: var(--tap-min);
   padding: 4px 6px;
   border-radius: var(--r-sm);
   border: 1px solid var(--border-strong);
@@ -873,6 +877,11 @@
   pointer-events: none;
 }
 
+.v-fader-track:has(.v-fader-sr-range:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .vu-pair {
   display: flex;
   align-items: flex-end;
@@ -932,9 +941,15 @@ input[type="range"] {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  min-height: 36px;
+  min-height: var(--tap-min);
   background: transparent;
   margin: 0;
+}
+
+input[type="range"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: var(--r-sm);
 }
 
 .range-touch {
@@ -1038,6 +1053,7 @@ input[type="range"]::-moz-range-thumb {
 
 .chip {
   min-height: var(--tap-min);
+  min-width: var(--tap-min);
   padding: 0 12px;
   border-radius: var(--r-pill);
   border: 1px solid var(--border-strong);
@@ -1404,8 +1420,10 @@ input[type="range"]::-moz-range-thumb {
 .footer-link {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
   min-height: 44px;
+  min-width: 44px;
   padding: 0 6px;
   appearance: none;
   background: none;
@@ -1529,6 +1547,10 @@ input[type="range"]::-moz-range-thumb {
 }
 
 @media (pointer: coarse) {
+  input[type="range"] {
+    min-height: 48px;
+  }
+
   input[type="range"]::-webkit-slider-thumb {
     width: 28px;
     height: 28px;

@@ -36,6 +36,7 @@
 
   .mode-tab-btn {
     min-height: 44px;
+    min-width: 44px;
     padding: 0 10px;
     font-size: var(--fs-sm);
   }
@@ -156,6 +157,11 @@
     gap: 6px;
   }
 
+  .party-deck-controls .btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
   .party-deck-controls .party-filter-wrap {
     grid-column: 1 / -1;
   }
@@ -202,7 +208,8 @@
   }
 
   .mode-tab-btn {
-    padding: 0 9px;
+    min-width: 44px;
+    padding: 0 8px;
   }
 }
 
@@ -227,6 +234,7 @@
   .app-header .btn-header,
   .app-header .mode-tab-btn {
     min-height: 44px;
+    min-width: 44px;
   }
 }
 
@@ -318,6 +326,11 @@
   .party-deck-controls {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 4px;
+  }
+
+  .party-deck-controls .btn {
+    min-width: 44px;
+    min-height: 44px;
   }
 
   .party-deck-controls .party-filter-wrap {
